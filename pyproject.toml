@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gauge-rope"
+version = "0.1.0"
+description = "Non-Abelian Helical Gauge Attention (SU(2), SO(3), SO(4)) inside unmodified FlashAttention"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.2",
+    "numpy>=1.26",
+]
+
+[tool.setuptools.packages.find]
+include = ["gauge_rope*"]

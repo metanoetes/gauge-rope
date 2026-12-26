@@ -1,0 +1,1500 @@
+"""124M Quaternionic Helical Gauge Attention (`SO(3)+1` & `SO(4)`, `60+4` Dekker FA3) Modal H100 Runner.
+
+Exact apples-to-apples protocol parity with Paper 1 (`state-gated-rope` v0.4.0):
+  - Same cached FineWeb-Edu shards on Modal volume `state-gated-rope-fineweb-cache` (read-only).
+  - Writes strictly to separate directories (`/cache/gauge_checkpoints`, `/cache/gauge_results`).
+  - Exact Paper-1 random independent window sampling (`np.random.default_rng(1000 + 31 * seed)`).
+  - Excludes `omega_base` (and all 1D params) from AdamW `weight_decay = 0.1`.
+  - Reloads saved `bf16` checkpoint for ALL post-training unprobed audits (FineWeb `1.31M` & full `5M`,
+    WikiText-103, LAMBADA, exact GPT-2 BPE stratified Python indentation, `bf16` prefill vs decode KV
+    agreement, `CUDAGraph` `T=1` decode `B=1`/`B=32`, unprobed `4k/8k/16k` stream LM, `n=64` `16k` single-doc
+    with `vault_mscale` off/on, and 100%-frozen-clock `1k/4k/8k/16k` multi-key KV-overwrite with bitwise zero-drift check).
+
+Usage:
+  # 1. Verify Triton GPU kernels (fwd/bwd, coherent-radial T=4096, bf16 split, T=16384, KV cache) + H100 bench (~$0.05):
+  modal run modal_gauge_124m.py --mode triton-smoke
+
+  # 2. Train 500M-token 124M quaternion arms in parallel on H100 (~$2.20/arm):
+  modal run modal_gauge_124m.py --mode train --arms split_so3_globe_dekker_60_4,split_so4_twin_dekker_60_4
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+_REPO_DIR = Path(__file__).resolve().parent
+if str(_REPO_DIR) not in sys.path:
+    sys.path.insert(0, str(_REPO_DIR))
+
+# Reuse existing Modal credentials from sibling repo if MODAL_CONFIG_PATH not set
+_SIBLING_MODAL = _REPO_DIR.parent / "state-gated-rope" / ".modal.toml"
+if "MODAL_CONFIG_PATH" not in os.environ and _SIBLING_MODAL.exists():
+    os.environ["MODAL_CONFIG_PATH"] = str(_SIBLING_MODAL)
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from gauge_rope.gauge_124m import (
+    Q_SCALE_60_TO_64,
+    S_BF16_64,
+    VALID_124M_GAUGE_ARMS,
+    Z_SCALE_64,
+    Gauge124MConfig,
+    GaugeBPETransformer124M,
+    _gauge_out_64_fwd_op,
+    _gauge_qkv_60_4_fwd_op,
+    fast_quat_scan,
+)
+from gauge_rope.layers import quat_act_so4, quat_conj, quat_exp, quat_mul, quat_normalize
+
+H100_RATE_PER_SEC = 4.29 / 3600.0
+
+GAUGE_CLOCK_PARAM_SUBSTRINGS = (
+    "u_proj",
+    "gamma_logit",
+    "alpha",
+    "eps_logit",
+    "spiral_eta",
+    "axis_proj",
+    "omega_base",
+)
+
+
+# ---------------------------------------------------------------------------
+# 1. Exact Paper-1 Evaluation, Indentation, KV-Overwrite & CUDAGraph Helpers
+# ---------------------------------------------------------------------------
+
+
+FP32_CKPT_PARAM_SUFFIXES = (
+    "omega_base",
+    "gamma_logit",
+    "alpha",
+    "eps_logit",
+    "spiral_eta",
+)
+
+
+def serialize_gauge_state_dict(model: GaugeBPETransformer124M) -> Dict[str, torch.Tensor]:
+    """Serialize checkpoint with bf16 GEMM weights and lossless fp32 rotary/clock/damping params (<100 KB)."""
+    out: Dict[str, torch.Tensor] = {}
+    for k, v in model.state_dict().items():
+        if v.is_floating_point():
+            if k.endswith(FP32_CKPT_PARAM_SUFFIXES):
+                out[k] = v.detach().float().cpu()
+            else:
+                out[k] = v.detach().to(torch.bfloat16).cpu()
+        else:
+            out[k] = v.cpu()
+    return out
+
+
+def load_saved_gauge_checkpoint(
+    ckpt_path: Path, device: str = "cuda", dtype: Optional[torch.dtype] = None
+) -> GaugeBPETransformer124M:
+    payload = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    cfg = Gauge124MConfig(**payload["cfg"]) if "cfg" in payload else Gauge124MConfig()
+    model = GaugeBPETransformer124M(cfg, arm=payload["arm"])
+    model.load_state_dict(payload["state_dict"], strict=True)
+    target_dt = dtype if dtype is not None else (torch.bfloat16 if device.startswith("cuda") else torch.float32)
+    return model.to(device=device, dtype=target_dt).eval()
+
+
+def build_bpe_indentation_tables(
+    enc: Any, eot_token: int
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Exact Paper-1 GPT-2 BPE newline, whitespace, and leading-space column tables.
+
+    Correctly handles GPT-2 BPE merging the final leading space into the first code token on a line
+    (e.g., 8-space Python indent `'        return'` -> seven `' '` tokens + `' return'` with 1 leading space),
+    merged newline+spaces tokens (`'\\n    '`), tabs, and blank lines.
+    """
+    n_v = int(enc.n_vocab)
+    has_nl = np.zeros(n_v + 64, dtype=bool)
+    tail_is_pure_ws = np.zeros(n_v + 64, dtype=bool)
+    tail_ws_cols = np.zeros(n_v + 64, dtype=np.int32)
+    starts_code = np.zeros(n_v + 64, dtype=bool)
+    leading_ws_cols = np.zeros(n_v + 64, dtype=np.int32)
+
+    ws_chars = {" ", "\t", "\r"}
+    for tid in range(n_v):
+        if tid == eot_token:
+            has_nl[tid] = True
+            tail_is_pure_ws[tid] = True
+            tail_ws_cols[tid] = 0
+            continue
+        try:
+            s = enc.decode([tid])
+        except Exception:
+            continue
+        if not s:
+            continue
+
+        if not s.startswith("\n"):
+            n_lead = 0
+            for ch in s:
+                if ch == " ":
+                    n_lead += 1
+                elif ch == "\t":
+                    n_lead = ((n_lead // 4) + 1) * 4
+                elif ch == "\r":
+                    continue
+                else:
+                    break
+            if any((c not in ws_chars and c != "\n") for c in s):
+                first_nl = s.find("\n")
+                prefix_before_nl = s if first_nl == -1 else s[:first_nl]
+                if any(c not in ws_chars for c in prefix_before_nl):
+                    starts_code[tid] = True
+                    leading_ws_cols[tid] = n_lead
+
+        if "\n" in s:
+            has_nl[tid] = True
+            tail = s.split("\n")[-1]
+            if set(tail) <= ws_chars:
+                tail_is_pure_ws[tid] = True
+                tail_ws_cols[tid] = len(tail.replace("\r", "").expandtabs(4))
+        else:
+            if set(s) <= ws_chars:
+                tail_is_pure_ws[tid] = True
+                tail_ws_cols[tid] = len(s.replace("\r", "").expandtabs(4))
+
+    return has_nl, tail_is_pure_ws, tail_ws_cols, starts_code, leading_ws_cols
+
+
+def stratify_code_losses_numpy(
+    xs: np.ndarray,
+    ys: np.ndarray,
+    tok_losses: np.ndarray,
+    tables: Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+) -> Dict[str, float | int]:
+    """Accumulate stratified NLL sums & counts across true Python indentation and BPE repetition runs."""
+    has_nl, tail_is_pure_ws, tail_ws_cols, starts_code, leading_ws_cols = tables
+    B, T = xs.shape
+
+    ind8_sum, ind8_cnt = 0.0, 0
+    ind12_sum, ind12_cnt = 0.0, 0
+    rep4_sum, rep4_cnt = 0.0, 0
+    rep8_sum, rep8_cnt = 0.0, 0
+
+    for bi in range(B):
+        row = xs[bi]
+        yrow = ys[bi]
+        lrow = tok_losses[bi]
+        at_line_start = False
+        line_ws_cols = 0
+        run_len = 1
+
+        for t in range(T):
+            tid = int(row[t])
+            if t > 0 and tid == int(row[t - 1]):
+                run_len += 1
+            else:
+                run_len = 1
+
+            if has_nl[tid]:
+                if tail_is_pure_ws[tid]:
+                    at_line_start = True
+                    line_ws_cols = int(tail_ws_cols[tid])
+                else:
+                    at_line_start = False
+                    line_ws_cols = 0
+            elif at_line_start:
+                if tail_is_pure_ws[tid]:
+                    line_ws_cols += int(tail_ws_cols[tid])
+                else:
+                    at_line_start = False
+                    line_ws_cols = 0
+
+            loss_val = float(lrow[t])
+            ytid = int(yrow[t])
+            if at_line_start and starts_code[ytid]:
+                eff_indent = line_ws_cols + int(leading_ws_cols[ytid])
+                if eff_indent >= 8:
+                    ind8_sum += loss_val
+                    ind8_cnt += 1
+                if eff_indent >= 12:
+                    ind12_sum += loss_val
+                    ind12_cnt += 1
+
+            if run_len >= 4:
+                rep4_sum += loss_val
+                rep4_cnt += 1
+            if run_len >= 8:
+                rep8_sum += loss_val
+                rep8_cnt += 1
+
+    return {
+        "ind8_sum": ind8_sum,
+        "ind8_cnt": ind8_cnt,
+        "ind12_sum": ind12_sum,
+        "ind12_cnt": ind12_cnt,
+        "rep4_sum": rep4_sum,
+        "rep4_cnt": rep4_cnt,
+        "rep8_sum": rep8_sum,
+        "rep8_cnt": rep8_cnt,
+    }
+
+
+@torch.no_grad()
+def evaluate_lm_loss_131m(
+    model: GaugeBPETransformer124M,
+    val_tokens: np.ndarray,
+    seq_len: int = 1024,
+    batch_size: int = 32,
+    n_batches: int = 40,
+    device: str = "cuda",
+) -> Dict[str, float]:
+    """Exact Paper-1 `1.31M` validation loss (`40 x 32 x 1024` random windows with `rng(12345)`)."""
+    model.eval()
+    rng = np.random.default_rng(12345)
+    amp = (
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        if device.startswith("cuda")
+        else torch.autocast(device_type="cpu", enabled=False)
+    )
+    losses: List[float] = []
+    max_start = max(1, len(val_tokens) - seq_len - 2)
+    for _ in range(n_batches):
+        starts = rng.integers(0, max_start, size=batch_size)
+        x_np = np.stack([val_tokens[s : s + seq_len] for s in starts]).astype(np.int64)
+        y_np = np.stack([val_tokens[s + 1 : s + 1 + seq_len] for s in starts]).astype(np.int64)
+        x = torch.from_numpy(x_np).to(device)
+        y = torch.from_numpy(y_np).to(device)
+        with amp:
+            _, loss, _ = model(x, targets=y)
+        assert loss is not None
+        losses.append(float(loss.item()))
+    mean_loss = float(np.mean(losses))
+    return {"val_loss_nats": round(mean_loss, 4), "val_ppl": round(math.exp(min(20.0, mean_loss)), 3)}
+
+
+@torch.no_grad()
+def eval_full_disjoint_shard(
+    model: GaugeBPETransformer124M,
+    tokens: np.ndarray,
+    seq_len: int = 1024,
+    device: str = "cuda",
+) -> Dict[str, float]:
+    model.eval()
+    n_chunks = (len(tokens) - 1) // seq_len
+    nll_sum = 0.0
+    tok_count = 0
+    bs = 32 if (device.startswith("cuda") and seq_len <= 1024) else 4
+    amp = (
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        if device.startswith("cuda")
+        else torch.autocast(device_type="cpu", enabled=False)
+    )
+    for i in range(0, n_chunks, bs):
+        b_end = min(n_chunks, i + bs)
+        xs = np.stack([tokens[c * seq_len : (c + 1) * seq_len] for c in range(i, b_end)]).astype(np.int64)
+        ys = np.stack([tokens[c * seq_len + 1 : (c + 1) * seq_len + 1] for c in range(i, b_end)]).astype(np.int64)
+        x = torch.from_numpy(xs).to(device)
+        y = torch.from_numpy(ys).to(device)
+        with amp:
+            logits, _, _ = model(x, targets=y)
+            nll_sum += F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.view(-1), reduction="sum").item()
+        tok_count += ys.size
+    mean_nll = nll_sum / max(1, tok_count)
+    return {
+        "nll_nats": round(mean_nll, 4),
+        "ppl": round(math.exp(min(20.0, mean_nll)), 3),
+        "n_tokens": int(tok_count),
+    }
+
+
+@torch.no_grad()
+def eval_structured_code_stratified(
+    model: GaugeBPETransformer124M,
+    code_tokens: np.ndarray,
+    tables: Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+    seq_len: int = 1024,
+    device: str = "cuda",
+    max_chunks: int = 1800,
+) -> Dict[str, Any]:
+    model.eval()
+    n_chunks = min(max_chunks, (len(code_tokens) - 1) // seq_len)
+    bs = 16 if device.startswith("cuda") else 2
+    amp = (
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        if device.startswith("cuda")
+        else torch.autocast(device_type="cpu", enabled=False)
+    )
+    total_nll = 0.0
+    total_cnt = 0
+    agg: Dict[str, float | int] = {
+        "ind8_sum": 0.0,
+        "ind8_cnt": 0,
+        "ind12_sum": 0.0,
+        "ind12_cnt": 0,
+        "rep4_sum": 0.0,
+        "rep4_cnt": 0,
+        "rep8_sum": 0.0,
+        "rep8_cnt": 0,
+    }
+    for i in range(0, n_chunks, bs):
+        b_end = min(n_chunks, i + bs)
+        xs = np.stack([code_tokens[c * seq_len : (c + 1) * seq_len] for c in range(i, b_end)]).astype(np.int64)
+        ys = np.stack([code_tokens[c * seq_len + 1 : (c + 1) * seq_len + 1] for c in range(i, b_end)]).astype(np.int64)
+        x = torch.from_numpy(xs).to(device)
+        y = torch.from_numpy(ys).to(device)
+        with amp:
+            logits, _, _ = model(x, targets=y)
+            tok_losses = (
+                F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.view(-1), reduction="none")
+                .view(b_end - i, seq_len)
+                .cpu()
+                .numpy()
+            )
+        total_nll += float(tok_losses.sum())
+        total_cnt += int(tok_losses.size)
+        part = stratify_code_losses_numpy(xs, ys, tok_losses, tables)
+        for k, v in part.items():
+            agg[k] += v
+
+    all_mean = total_nll / max(1, total_cnt)
+    return {
+        "code_all_nll": round(all_mean, 4),
+        "code_all_ppl": round(math.exp(min(20.0, all_mean)), 3),
+        "code_first_tok_indent8_nll": round(float(agg["ind8_sum"]) / max(1, int(agg["ind8_cnt"])), 4),
+        "code_first_tok_indent8_tokens": int(agg["ind8_cnt"]),
+        "code_first_tok_indent12_nll": round(float(agg["ind12_sum"]) / max(1, int(agg["ind12_cnt"])), 4),
+        "code_first_tok_indent12_tokens": int(agg["ind12_cnt"]),
+        "code_after_rep4_bpe_nll": round(float(agg["rep4_sum"]) / max(1, int(agg["rep4_cnt"])), 4),
+        "code_after_rep4_bpe_tokens": int(agg["rep4_cnt"]),
+        "code_after_rep8_bpe_nll": round(float(agg["rep8_sum"]) / max(1, int(agg["rep8_cnt"])), 4),
+        "code_after_rep8_bpe_tokens": int(agg["rep8_cnt"]),
+        "code_total_tokens": total_cnt,
+    }
+
+
+@torch.no_grad()
+def eval_lambada_openai(model: GaugeBPETransformer124M, enc: Any, rows: Sequence[str], device: str = "cuda") -> Dict[str, float]:
+    model.eval()
+    amp = (
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        if device.startswith("cuda")
+        else torch.autocast(device_type="cpu", enabled=False)
+    )
+    correct = 0
+    total = 0
+    nll_sum = 0.0
+    tok_count = 0
+    for text in rows:
+        text = text.strip()
+        last_space = text.rfind(" ")
+        if last_space <= 0:
+            continue
+        prefix_ids = enc.encode_ordinary(text[:last_space])
+        target_ids = enc.encode_ordinary(text[last_space:])
+        if not prefix_ids or not target_ids:
+            continue
+        full_ids = (prefix_ids + target_ids)[-1024:]
+        if len(full_ids) <= len(target_ids):
+            continue
+        x = torch.tensor([full_ids[:-1]], dtype=torch.long, device=device)
+        y = torch.tensor([full_ids[1:]], dtype=torch.long, device=device)
+        k_len = len(target_ids)
+        with amp:
+            logits, _, _ = model(x, targets=y)
+        target_logits = logits[0, -k_len:, :].float()
+        target_y = y[0, -k_len:]
+        nll_sum += F.cross_entropy(target_logits, target_y, reduction="sum").item()
+        if torch.equal(target_logits.argmax(dim=-1), target_y):
+            correct += 1
+        total += 1
+        tok_count += k_len
+    return {
+        "lambada_acc": round(correct / max(1, total), 4),
+        "lambada_ppl": round(math.exp(min(20.0, nll_sum / max(1, tok_count))), 3),
+        "lambada_n": int(total),
+    }
+
+
+@torch.no_grad()
+def eval_per_position_lm_loss(
+    model: GaugeBPETransformer124M,
+    val_tokens: np.ndarray,
+    seq_len: int,
+    batch_size: int,
+    n_seqs: int,
+    device: str = "cuda",
+    eot_token_id: int = 50256,
+) -> Dict[str, Any]:
+    """Exact Paper-1 unprobed `4k / 8k / 16k` stream & single-doc per-position LM loss."""
+    model.eval()
+    amp = (
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        if device.startswith("cuda")
+        else torch.autocast(device_type="cpu", enabled=False)
+    )
+    n_buckets = min(64, max(8, seq_len // 64)) if seq_len >= 512 else max(4, seq_len // 16)
+    bucket_w = seq_len // n_buckets
+
+    def _eval_starts(starts_arr: np.ndarray) -> Tuple[np.ndarray, int]:
+        pos_sum = np.zeros(seq_len, dtype=np.float64)
+        count = 0
+        eff_bs = max(1, batch_size)
+        for i in range(0, len(starts_arr), eff_bs):
+            b_starts = starts_arr[i : i + eff_bs]
+            x_np = np.stack([val_tokens[s : s + seq_len] for s in b_starts]).astype(np.int64)
+            y_np = np.stack([val_tokens[s + 1 : s + 1 + seq_len] for s in b_starts]).astype(np.int64)
+            x = torch.from_numpy(x_np).to(device)
+            y = torch.from_numpy(y_np).to(device)
+            with amp:
+                logits, _, _ = model(x, targets=y)
+                tok_loss = (
+                    F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.view(-1), reduction="none")
+                    .view(len(b_starts), seq_len)
+                )
+            pos_sum += tok_loss.cpu().numpy().sum(axis=0)
+            count += len(b_starts)
+        return pos_sum / max(1, count), count
+
+    max_start = max(1, len(val_tokens) - seq_len - 2)
+    stride = max(1, max_start // max(1, n_seqs))
+    stream_starts = (np.arange(min(n_seqs, max_start)) * stride)[:n_seqs]
+    stream_pos_loss, stream_n = _eval_starts(stream_starts)
+    stream_buckets = [round(float(stream_pos_loss[b * bucket_w : (b + 1) * bucket_w].mean()), 4) for b in range(n_buckets)]
+    q = seq_len // 4
+    out: Dict[str, Any] = {
+        "seq_len": seq_len,
+        "bucket_width": bucket_w,
+        "n_stream_seqs": stream_n,
+        "stream_buckets_nats": stream_buckets,
+        "stream_quarter_means_nats": [
+            round(float(stream_pos_loss[0:q].mean()), 4),
+            round(float(stream_pos_loss[q : 2 * q].mean()), 4),
+            round(float(stream_pos_loss[2 * q : 3 * q].mean()), 4),
+            round(float(stream_pos_loss[3 * q : seq_len].mean()), 4),
+        ],
+    }
+
+    val_arr = np.asarray(val_tokens)
+    eot_idx = np.flatnonzero(val_arr == eot_token_id)
+    doc_starts: List[int] = []
+    prev_end = 0
+    for idx in eot_idx:
+        if (int(idx) - prev_end) >= (seq_len + 1):
+            doc_starts.append(prev_end)
+        prev_end = int(idx) + 1
+    if (len(val_arr) - prev_end) >= (seq_len + 1):
+        doc_starts.append(prev_end)
+
+    if len(doc_starts) >= 4:
+        sel_docs = np.asarray(doc_starts[: min(128, len(doc_starts))], dtype=np.int64)
+        doc_pos_loss, doc_n = _eval_starts(sel_docs)
+        out["n_single_doc_seqs"] = doc_n
+        out["single_doc_buckets_nats"] = [
+            round(float(doc_pos_loss[b * bucket_w : (b + 1) * bucket_w].mean()), 4) for b in range(n_buckets)
+        ]
+        out["single_doc_quarter_means_nats"] = [
+            round(float(doc_pos_loss[0:q].mean()), 4),
+            round(float(doc_pos_loss[q : 2 * q].mean()), 4),
+            round(float(doc_pos_loss[2 * q : 3 * q].mean()), 4),
+            round(float(doc_pos_loss[3 * q : seq_len].mean()), 4),
+        ]
+    return out
+
+
+@torch.no_grad()
+def eval_single_doc_16k(
+    model: GaugeBPETransformer124M,
+    docs_arr: np.ndarray,
+    device: str = "cuda",
+) -> Dict[str, Any]:
+    model.eval()
+    n_docs, cols = docs_arr.shape
+    seq_len = cols - 1
+    q = seq_len // 4
+    amp = (
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        if device.startswith("cuda")
+        else torch.autocast(device_type="cpu", enabled=False)
+    )
+    per_doc_q = np.zeros((n_docs, 4), dtype=np.float64)
+    per_doc_all = np.zeros(n_docs, dtype=np.float64)
+    for i in range(n_docs):
+        x = torch.from_numpy(docs_arr[i, :seq_len].astype(np.int64)).unsqueeze(0).to(device)
+        y = torch.from_numpy(docs_arr[i, 1 : seq_len + 1].astype(np.int64)).unsqueeze(0).to(device)
+        with amp:
+            logits, _, _ = model(x, targets=y)
+            tok_loss = F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.view(-1), reduction="none").cpu().numpy()
+        per_doc_all[i] = float(tok_loss.mean())
+        for qi in range(4):
+            per_doc_q[i, qi] = float(tok_loss[qi * q : (qi + 1) * q].mean())
+    ddof = 1 if n_docs > 1 else 0
+    q_means = [round(float(per_doc_q[:, qi].mean()), 4) for qi in range(4)]
+    q_ses = [round(float(per_doc_q[:, qi].std(ddof=ddof) / math.sqrt(max(1, n_docs))), 4) for qi in range(4)]
+    return {
+        "n_docs": int(n_docs),
+        "quarter_means_nats": q_means,
+        "quarter_se_nats": q_ses,
+        "q4_ppl": round(math.exp(min(20.0, q_means[3])), 2),
+        "all_mean_nats": round(float(per_doc_all.mean()), 4),
+    }
+
+
+def build_bpe_kv_overwrite_batch(
+    filler_tokens: np.ndarray,
+    key_tokens: Sequence[int],
+    val_tokens: Sequence[int],
+    cue_prefix: Sequence[int],
+    cue_assign: Sequence[int],
+    cue_query: Sequence[int],
+    batch_size: int,
+    target_seq_len: int,
+    n_keys: int = 8,
+    n_updates: int = 12,
+    filler_mode: str = "prose",
+    query_split: str = "overwritten",
+    rng: Optional[np.random.Generator] = None,
+    device: str = "cpu",
+) -> Tuple[torch.Tensor, torch.Tensor, List[List[int]]]:
+    """Exact Paper-1 multi-key BPE KV-overwrite batch builder."""
+    if rng is None:
+        rng = np.random.default_rng(0)
+    write_len = len(cue_prefix) + 1 + len(cue_assign) + 1
+    query_len = len(cue_query) + 1 + len(cue_assign)
+    total_writes = n_keys + n_updates
+    min_len = total_writes * write_len + query_len + 4
+    if target_seq_len < min_len:
+        raise ValueError(f"target_seq_len={target_seq_len} < min_len={min_len}")
+
+    filler_budget = target_seq_len - (total_writes * write_len + query_len)
+    xs = np.zeros((batch_size, target_seq_len), dtype=np.int64)
+    ys = np.zeros((batch_size,), dtype=np.int64)
+    stale_all: List[List[int]] = []
+
+    key_arr = np.asarray(key_tokens, dtype=np.int64)
+    val_arr = np.asarray(val_tokens, dtype=np.int64)
+
+    for b in range(batch_size):
+        chosen_keys = rng.choice(key_arr, size=n_keys, replace=False)
+        active_keys = chosen_keys[: n_keys // 2]
+        untouched_keys = chosen_keys[n_keys // 2 :]
+
+        latest: Dict[int, int] = {}
+        history: Dict[int, List[int]] = {int(k): [] for k in chosen_keys}
+        events: List[Tuple[int, int]] = []
+
+        for idx_k in rng.permutation(n_keys):
+            k = int(chosen_keys[idx_k])
+            v = int(rng.choice(val_arr))
+            latest[k] = v
+            history[k].append(v)
+            events.append((k, v))
+
+        for u_i in range(n_updates):
+            k = int(active_keys[u_i % len(active_keys)])
+            candidates = val_arr[val_arr != latest[k]]
+            v = int(rng.choice(candidates))
+            latest[k] = v
+            history[k].append(v)
+            events.append((k, v))
+
+        gaps = rng.multinomial(filler_budget, np.ones(total_writes) / total_writes)
+        seq: List[int] = []
+        for (k, v), g_len in zip(events, gaps):
+            seq.extend(cue_prefix)
+            seq.append(k)
+            seq.extend(cue_assign)
+            seq.append(v)
+            if g_len > 0:
+                if filler_mode == "prose":
+                    start = int(rng.integers(0, max(1, len(filler_tokens) - g_len - 1)))
+                    chunk = filler_tokens[start : start + g_len].tolist()
+                else:
+                    motif_len = min(6, len(filler_tokens))
+                    start = int(rng.integers(0, max(1, len(filler_tokens) - motif_len - 1)))
+                    motif = filler_tokens[start : start + motif_len].tolist()
+                    reps = (g_len + motif_len - 1) // motif_len
+                    chunk = (motif * reps)[:g_len]
+                seq.extend(chunk)
+
+        q_key = int(rng.choice(active_keys if query_split == "overwritten" else untouched_keys))
+        seq.extend(cue_query)
+        seq.append(q_key)
+        seq.extend(cue_assign)
+        assert len(seq) == target_seq_len
+        xs[b] = np.asarray(seq, dtype=np.int64)
+        ys[b] = latest[q_key]
+        stale_all.append([v for v in history[q_key][:-1] if v != latest[q_key]])
+
+    return (
+        torch.from_numpy(xs).to(device=device, dtype=torch.long),
+        torch.from_numpy(ys).to(device=device, dtype=torch.long),
+        stale_all,
+    )
+
+
+@torch.no_grad()
+def evaluate_bpe_long_context_kv(
+    model: GaugeBPETransformer124M,
+    val_tokens: np.ndarray,
+    cue_bundle: Dict[str, List[int]],
+    seq_lengths: Sequence[int] = (1024, 4096, 8192, 16384),
+    batch_size: int = 16,
+    n_eval: int = 128,
+    device: str = "cuda",
+) -> Dict[str, float]:
+    """Exact Paper-1 real-prose and boilerplate multi-key KV-overwrite across context lengths."""
+    model.eval()
+    amp = (
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        if device.startswith("cuda")
+        else torch.autocast(device_type="cpu", enabled=False)
+    )
+    results: Dict[str, float] = {}
+    for T_eval in seq_lengths:
+        for f_mode in ("prose", "boilerplate"):
+            for split in ("overwritten", "untouched"):
+                rng = np.random.default_rng(9000 + T_eval + (0 if f_mode == "prose" else 37))
+                correct = 0
+                stale_hits = 0
+                total = 0
+                eff_bs = max(1, min(batch_size, (batch_size * 1024) // max(1024, T_eval)))
+                eff_batches = max(1, n_eval // eff_bs)
+                for _ in range(eff_batches):
+                    x, y, stale = build_bpe_kv_overwrite_batch(
+                        filler_tokens=val_tokens,
+                        key_tokens=cue_bundle["keys"],
+                        val_tokens=cue_bundle["vals"],
+                        cue_prefix=cue_bundle["prefix"],
+                        cue_assign=cue_bundle["assign"],
+                        cue_query=cue_bundle["query"],
+                        batch_size=eff_bs,
+                        target_seq_len=T_eval,
+                        n_keys=8,
+                        n_updates=12 if T_eval <= 2048 else 20,
+                        filler_mode=f_mode,
+                        query_split=split,
+                        rng=rng,
+                        device=device,
+                    )
+                    with amp:
+                        logits, _, _ = model(x, last_only=True)
+                    preds = logits[:, -1, :].argmax(dim=-1).cpu().tolist()
+                    ys = y.cpu().tolist()
+                    for p, yt, st_list in zip(preds, ys, stale):
+                        if p == yt:
+                            correct += 1
+                        elif p in st_list:
+                            stale_hits += 1
+                        total += 1
+                tag = f"T{T_eval}_{f_mode}_{split}"
+                results[f"{tag}_acc"] = round(correct / max(1, total), 4)
+                if split == "overwritten":
+                    results[f"{tag}_stale_err"] = round(stale_hits / max(1, total), 4)
+    return results
+
+
+def freeze_all_gauge_clock_and_decay_parameters(model: GaugeBPETransformer124M) -> Dict[str, int]:
+    """Freeze 100% of clock, EMA, floor, helical damping, Lie-axis, and base-frequency parameters."""
+    frozen_params = 0
+    trainable_params = 0
+    for name, p in model.named_parameters():
+        if any(k in name for k in GAUGE_CLOCK_PARAM_SUBSTRINGS):
+            p.requires_grad_(False)
+            frozen_params += p.numel()
+        else:
+            p.requires_grad_(True)
+            trainable_params += p.numel()
+    return {"frozen_clock_gauge_params": frozen_params, "trainable_backbone_params": trainable_params}
+
+
+def run_frozen_clock_probe_and_long_kv_eval(
+    unprobed_model: GaugeBPETransformer124M,
+    train_tokens: np.ndarray,
+    val_tokens: np.ndarray,
+    cue_bundle: Dict[str, List[int]],
+    probe_steps: int = 400,
+    seq_len: int = 1024,
+    micro_batch_size: int = 32,
+    eval_seq_lengths: Sequence[int] = (1024, 4096, 8192, 16384),
+    n_eval_kv: int = 128,
+    device: str = "cuda",
+) -> Tuple[GaugeBPETransformer124M, Dict[str, Any]]:
+    """Clone pure unprobed checkpoint in fp32, freeze 100% of clock/gauge/decay params, run 400-step T<=1024 format probe, eval 1k..16k."""
+    m_probe = GaugeBPETransformer124M(unprobed_model.cfg, arm=unprobed_model.arm).to(device=device, dtype=torch.float32)
+    m_probe.load_state_dict(
+        {k: v.float() if v.is_floating_point() else v for k, v in unprobed_model.state_dict().items()}, strict=True
+    )
+    freeze_info = freeze_all_gauge_clock_and_decay_parameters(m_probe)
+    clock_snap = {
+        name: p.detach().clone()
+        for name, p in m_probe.named_parameters()
+        if any(k in name for k in GAUGE_CLOCK_PARAM_SUBSTRINGS)
+    }
+
+    decay_params = [p for n, p in m_probe.named_parameters() if p.requires_grad and p.dim() >= 2 and not n.endswith("omega_base")]
+    nodecay_params = [p for n, p in m_probe.named_parameters() if p.requires_grad and (p.dim() < 2 or n.endswith("omega_base"))]
+    opt = torch.optim.AdamW(
+        [{"params": decay_params, "weight_decay": 0.1}, {"params": nodecay_params, "weight_decay": 0.0}],
+        lr=2e-4,
+        betas=(0.9, 0.95),
+        fused=device.startswith("cuda"),
+    )
+
+    use_bf16 = device.startswith("cuda") and torch.cuda.is_bf16_supported()
+    amp = (
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        if use_bf16
+        else torch.autocast(device_type="cpu", enabled=False)
+    )
+    rng = np.random.default_rng(7777)
+    max_start = max(1, len(train_tokens) - seq_len - 2)
+    short_probe_cutoff = int(0.375 * probe_steps)
+    m_probe.train()
+
+    for p_step in range(1, probe_steps + 1):
+        opt.zero_grad(set_to_none=True)
+        starts = rng.integers(0, max_start, size=max(1, micro_batch_size // 2))
+        x_lm = torch.from_numpy(np.stack([train_tokens[s : s + seq_len] for s in starts]).astype(np.int64)).to(device)
+        y_lm = torch.from_numpy(np.stack([train_tokens[s + 1 : s + 1 + seq_len] for s in starts]).astype(np.int64)).to(device)
+
+        f_mode = "prose" if (p_step % 2 == 1) else "boilerplate"
+        q_split = "overwritten" if (p_step % 3 != 0) else "untouched"
+        if p_step <= short_probe_cutoff and seq_len >= 256:
+            p_seq_len, p_updates = 256, 4
+        else:
+            p_seq_len, p_updates = seq_len, 10
+
+        x_kv, y_kv, _ = build_bpe_kv_overwrite_batch(
+            filler_tokens=train_tokens,
+            key_tokens=cue_bundle["keys"],
+            val_tokens=cue_bundle["vals"],
+            cue_prefix=cue_bundle["prefix"],
+            cue_assign=cue_bundle["assign"],
+            cue_query=cue_bundle["query"],
+            batch_size=max(1, micro_batch_size // 2),
+            target_seq_len=p_seq_len,
+            n_keys=8,
+            n_updates=p_updates,
+            filler_mode=f_mode,
+            query_split=q_split,
+            rng=rng,
+            device=device,
+        )
+        with amp:
+            _, loss_lm, _ = m_probe(x_lm, targets=y_lm)
+            logits_kv, _, _ = m_probe(x_kv, last_only=True)
+            loss_kv = F.cross_entropy(logits_kv[:, -1, :], y_kv)
+            assert loss_lm is not None
+            total_probe_loss = 0.5 * loss_lm + 0.5 * loss_kv
+        total_probe_loss.backward()
+        torch.nn.utils.clip_grad_norm_([p for p in m_probe.parameters() if p.requires_grad], 1.0)
+        opt.step()
+
+    # Assert bitwise zero drift on every single frozen clock / gauge / decay parameter
+    named_p = dict(m_probe.named_parameters())
+    for name, snap in clock_snap.items():
+        max_drift = float((named_p[name].detach() - snap).abs().max().item())
+        assert max_drift == 0.0, f"Frozen parameter {name} drifted by {max_drift}!"
+
+    m_probe.eval()
+    if use_bf16:
+        m_probe = m_probe.to(dtype=torch.bfloat16)
+
+    kv_res = evaluate_bpe_long_context_kv(
+        m_probe,
+        val_tokens=val_tokens,
+        cue_bundle=cue_bundle,
+        seq_lengths=eval_seq_lengths,
+        batch_size=16,
+        n_eval=n_eval_kv,
+        device=device,
+    )
+    kv_res.update(freeze_info)
+    return m_probe, kv_res
+
+
+@torch.no_grad()
+def summarize_12layer_nonabelian_diagnostics(
+    model: GaugeBPETransformer124M,
+    val_tokens: np.ndarray,
+    boundary_tokens: Sequence[int],
+    device: str = "cuda",
+) -> List[Dict[str, float]]:
+    model.eval()
+    s_np = np.stack([val_tokens[i * 1024 : (i + 1) * 1024] for i in range(8)]).astype(np.int64)
+    b_set = set(int(t) for t in boundary_tokens)
+    prev_p = np.isin(s_np[:, :-1], list(b_set))
+    b_mask = np.concatenate([np.ones((8, 1), dtype=np.float32), prev_p.astype(np.float32)], axis=1)
+    x = torch.from_numpy(s_np).to(device)
+    bm = torch.from_numpy(b_mask[:, 1:]).to(device).unsqueeze(1)  # Skip t=0 (matches Paper 1)
+    amp = (
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        if device.startswith("cuda")
+        else torch.autocast(device_type="cpu", enabled=False)
+    )
+    with amp:
+        _, _, diags = model(x, return_diagnostics=True)
+    assert diags is not None
+    rows: List[Dict[str, float]] = []
+    for li, d in enumerate(diags):
+        g = d["g"].float()[:, :, 1:]  # Skip t=0
+        bm_h = bm.expand_as(g)
+        b_mean = float((g * bm_h).sum().item() / bm_h.sum().clamp(min=1.0).item())
+        nb_m = 1.0 - bm_h
+        nb_mean = float((g * nb_m).sum().item() / nb_m.sum().clamp(min=1.0).item())
+        i_mag = float(d["i_axis_mag"].item())
+        jk_mag = float(d["jk_nonabelian_mag"].item())
+        i_slow = float(d["i_slow_mag"].item())
+        jk_slow = float(d["jk_slow_mag"].item())
+        rows.append(
+            {
+                "layer": li,
+                "mean_g": round(float(g.mean().item()), 4),
+                "within_seq_std_g": round(float(g.std(dim=-1).mean().item()), 4),
+                "min_head_g": round(float(g.mean(dim=(0, 2)).min().item()), 4),
+                "max_head_g": round(float(g.mean(dim=(0, 2)).max().item()), 4),
+                "mean_g_at_boundary": round(b_mean, 4),
+                "mean_g_inside_span": round(nb_mean, 4),
+                "boundary_lift": round(b_mean / max(1e-6, nb_mean), 3),
+                "i_axis_mag": round(i_mag, 4),
+                "jk_nonabelian_mag": round(jk_mag, 4),
+                "jk_to_i_ratio": round(jk_mag / max(1e-6, i_mag), 3),
+                "slow_jk_to_i_ratio": round(jk_slow / max(1e-6, i_slow), 3),
+            }
+        )
+    return rows
+
+
+@torch.no_grad()
+def check_bf16_kv_agreement(model: GaugeBPETransformer124M, val_tokens: np.ndarray, device: str = "cuda") -> Dict[str, float]:
+    model.eval()
+    seq = torch.from_numpy(np.asarray(val_tokens[:256], dtype=np.int64)).unsqueeze(0).to(device)
+    amp = torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+    with amp:
+        full_lg, _, _ = model(seq, targets=seq)
+        cache = model.init_kv_cache(1, 256, device=device, dtype=torch.bfloat16)
+        p_lg = model.forward_with_kv_cache(seq[:, :128], cache, return_all_logits=True)
+        steps = [p_lg] + [model.forward_with_kv_cache(seq[:, t : t + 1], cache, return_all_logits=False) for t in range(128, 256)]
+        inc_lg = torch.cat(steps, dim=1)
+    diff = (full_lg[:, 128:].float() - inc_lg[:, 128:].float()).abs()
+    top1_agree = float((full_lg[:, 128:].argmax(dim=-1) == inc_lg[:, 128:].argmax(dim=-1)).float().mean().item())
+    return {
+        "bf16_mean_abs_logit_diff": round(float(diff.mean().item()), 5),
+        "bf16_max_abs_logit_diff": round(float(diff.max().item()), 4),
+        "bf16_top1_token_agreement": round(top1_agree, 4),
+    }
+
+
+@torch.no_grad()
+def benchmark_cudagraph_decode(
+    model: GaugeBPETransformer124M,
+    batch_size: int,
+    prefill_len: int = 1024,
+    gen_len: int = 256,
+    device: str = "cuda",
+) -> Dict[str, float]:
+    """Captured CUDAGraph `T = 1` KV-cached decode benchmark (exact Paper-1 protocol, including quaternion states)."""
+    model.eval()
+    prompt = torch.randint(0, 50256, (batch_size, prefill_len), device=device)
+    next_toks = torch.randint(0, 50256, (batch_size, gen_len), device=device)
+    amp = torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+
+    cg_cache = model.init_kv_cache(batch_size, prefill_len + 8, device=device, dtype=torch.bfloat16)
+    with amp:
+        model.forward_with_kv_cache(prompt, cg_cache)
+
+    ema_static = [e.clone() if e is not None else None for e in cg_cache["ema"]]
+    clock_static = [c.clone() for c in cg_cache["clock"]]
+    gl_static = [g.clone() for g in cg_cache["gl"]]
+    gr_static = [g.clone() if g is not None else None for g in cg_cache["gr"]]
+    static_tok = next_toks[:, 0:1].clone()
+
+    def _cg_step() -> torch.Tensor:
+        cg_cache["pos"] = prefill_len
+        cg_cache["ema"] = [e for e in ema_static]
+        cg_cache["clock"] = [c for c in clock_static]
+        cg_cache["gl"] = [g for g in gl_static]
+        cg_cache["gr"] = [g for g in gr_static]
+        with amp:
+            out = model.forward_with_kv_cache(static_tok, cg_cache)
+        return out
+
+    s_warm = torch.cuda.Stream()
+    s_warm.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(s_warm):
+        for _ in range(5):
+            _ = _cg_step()
+    torch.cuda.current_stream().wait_stream(s_warm)
+    torch.cuda.synchronize()
+
+    g = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(g):
+        _ = _cg_step()
+    torch.cuda.synchronize()
+
+    t0 = time.perf_counter()
+    for _ in range(gen_len):
+        g.replay()
+    torch.cuda.synchronize()
+    dt = max(1e-6, time.perf_counter() - t0)
+    return {
+        "cudagraph_tok_per_sec": round((batch_size * gen_len) / dt, 1),
+        "cudagraph_ms_per_step": round((dt * 1000.0) / gen_len, 3),
+    }
+
+
+def benchmark_throughput(
+    model: torch.nn.Module, seq_len: int, batch_size: int, device: str = "cuda", n_warmup: int = 4, n_iters: int = 12
+) -> float:
+    model.train()
+    x = torch.randint(0, 50304, (batch_size, seq_len), device=device)
+    y = torch.randint(0, 50304, (batch_size, seq_len), device=device)
+    amp = torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+    for _ in range(n_warmup):
+        model.zero_grad(set_to_none=True)
+        with amp:
+            _, loss, _ = model(x, targets=y)
+        loss.backward()
+    torch.cuda.synchronize()
+    t0 = time.perf_counter()
+    for _ in range(n_iters):
+        model.zero_grad(set_to_none=True)
+        with amp:
+            _, loss, _ = model(x, targets=y)
+        loss.backward()
+    torch.cuda.synchronize()
+    dt = time.perf_counter() - t0
+    return round((n_iters * batch_size * seq_len) / dt, 1)
+
+
+# ---------------------------------------------------------------------------
+# 2. Modal H100 Functions
+# ---------------------------------------------------------------------------
+
+try:
+    import modal
+
+    HAS_MODAL = True
+except Exception:
+    HAS_MODAL = False
+
+
+if HAS_MODAL:
+    app = modal.App("gauge-rope-124m-pilot")
+    data_vol = modal.Volume.from_name("state-gated-rope-fineweb-cache", create_if_missing=True)
+
+    image = (
+        modal.Image.debian_slim(python_version="3.11")
+        .pip_install("torch>=2.4.0", "triton>=3.0.0", "tiktoken", "datasets", "numpy", "huggingface_hub")
+        .add_local_python_source("gauge_rope")
+    )
+
+    @app.function(image=image, gpu="H100", timeout=1200)
+    def run_h100_triton_smoke_and_bench(skip_bench: bool = False) -> Dict[str, Any]:
+        """Full GPU verification: Triton scan + coherent-radial T=4096 + QKV + Out + bf16 split + T=16384 + KV + ckpt fp32 + 124M bench."""
+        torch.set_float32_matmul_precision("high")
+        t0 = time.time()
+
+        # Stage 1: Exact GPU Triton scan vs sequential autograd (T=128, 300, 1024 + coherent radial T=4096)
+        print("[Stage 1/5] Verifying Triton quaternion scan (T=128, 300, 1024 + coherent radial T=4096)...", flush=True)
+        scan_errs: Dict[str, Any] = {}
+        for T in (128, 300, 1024):
+            torch.manual_seed(T)
+            om = (torch.randn(2, 4, 4, T, 3, device="cuda") * 0.5).requires_grad_(True)
+            w = torch.randn(2, 4, 4, T, 4, device="cuda")
+            g_tri = fast_quat_scan(quat_exp(om))
+            (g_tri * w).sum().backward()
+            grad_tri = om.grad.clone()
+
+            om2 = om.detach().clone().requires_grad_(True)
+            u2 = quat_normalize(quat_exp(om2))
+            cur = u2[..., 0, :]
+            outs = [cur]
+            for t in range(1, T):
+                cur = quat_normalize(quat_mul(u2[..., t, :], cur))
+                outs.append(cur)
+            g_ref = torch.stack(outs, dim=-2)
+            (g_ref * w).sum().backward()
+            bwd_abs = float((grad_tri - om2.grad).abs().max().item())
+            bwd_rel = bwd_abs / max(1e-6, float(om2.grad.abs().max().item()))
+            scan_errs[f"T{T}"] = {
+                "fwd_max_diff": round(float((g_tri - g_ref).abs().max().item()), 7),
+                "bwd_max_diff": round(bwd_abs, 7),
+                "bwd_rel_diff": round(bwd_rel, 7),
+            }
+            assert scan_errs[f"T{T}"]["fwd_max_diff"] < 3e-5, f"Triton scan fwd mismatch: {scan_errs}"
+            assert bwd_rel < 5e-5, f"Triton scan bwd rel mismatch: {scan_errs}"
+
+        # Coherent radial stress test at T=4096 vs true fp64 ground truth (tests exact su(2) projection!)
+        torch.manual_seed(4096)
+        om_r = (torch.randn(1, 2, 2, 4096, 3, device="cuda") * 0.4)
+        om_r64 = om_r.double().requires_grad_(True)
+        u_r64 = quat_normalize(quat_exp(om_r64))
+        cur64 = u_r64[..., 0, :]
+        outs64 = [cur64]
+        for t in range(1, 4096):
+            cur64 = quat_normalize(quat_mul(u_r64[..., t, :], cur64))
+            outs64.append(cur64)
+        g_ref_64 = torch.stack(outs64, dim=-2)
+        w_rad64 = g_ref_64.detach() + 0.05 * torch.randn_like(g_ref_64)
+        (g_ref_64 * w_rad64).sum().backward()
+        grad_ref_64 = om_r64.grad.float()
+
+        om_rf = om_r.clone().requires_grad_(True)
+        g_tri_r = fast_quat_scan(quat_exp(om_rf))
+        (g_tri_r * w_rad64.float()).sum().backward()
+        rad_rel = float((om_rf.grad - grad_ref_64).abs().max().item()) / max(1e-6, float(grad_ref_64.abs().max().item()))
+        scan_errs["T4096_coherent_radial_vs_fp64"] = {
+            "fwd_max_diff": round(float((g_tri_r - g_ref_64.float()).abs().max().item()), 7),
+            "bwd_rel_diff": round(rad_rel, 7),
+        }
+        assert rad_rel < 2e-3, f"Coherent radial T=4096 bwd drift vs fp64: {rad_rel}"
+        print(f"  -> Stage 1 PASS: {scan_errs}", flush=True)
+
+        # Stage 2: Exact GPU Triton QKV 60+4 & Out 64 forward/backward check (SO(3) & SO(4))
+        print("[Stage 2/5] Verifying Triton QKV 60+4 & Out 64 kernels (SO(3) & SO(4))...", flush=True)
+        qkv_errs: Dict[str, Any] = {}
+        out_errs: Dict[str, Any] = {}
+        for is_so4 in (False, True):
+            tag = "so4" if is_so4 else "so3"
+            torch.manual_seed(7 + int(is_so4))
+            B, H, T = 2, 4, 96
+            qkv = torch.randn(B, T, H, 184, device="cuda", requires_grad=True)
+            gl = quat_exp(torch.randn(B, H, 16, T, 3, device="cuda") * 0.5).detach().requires_grad_(True)
+            gr = quat_exp(torch.randn(B, H, 16, T, 3, device="cuda") * 0.5).detach().requires_grad_(True) if is_so4 else gl
+            clk = torch.cumsum(torch.rand(B, H, T, device="cuda"), dim=-1).detach().requires_grad_(True)
+            lam = torch.tensor([0.001, 0.005, 0.02, 0.05], device="cuda", requires_grad=True)
+            wq, wk, wv = torch.randn(B, H, T, 64, device="cuda"), torch.randn(B, H, T, 64, device="cuda"), torch.randn(B, H, T, 64, device="cuda")
+
+            q, k, v = _gauge_qkv_60_4_fwd_op(qkv, gl, gr, clk, lam, is_so4, False)
+            (q * wq + k * wk + v * wv).sum().backward()
+
+            qkv2 = qkv.detach().clone().requires_grad_(True)
+            gl2 = gl.detach().clone().requires_grad_(True)
+            gr2 = gr.detach().clone().requires_grad_(True) if is_so4 else gl2
+            c2 = clk.detach().clone().requires_grad_(True)
+            lam2 = lam.detach().clone().requires_grad_(True)
+            gl_t = gl2.permute(0, 1, 3, 2, 4)
+            gr_t = gr2.permute(0, 1, 3, 2, 4) if is_so4 else gl_t
+            q_r = (quat_act_so4(quat_conj(gl_t[:, :, :, :15]), quat_conj(gr_t[:, :, :, :15]), qkv2[..., :60].transpose(1, 2).reshape(B, H, T, 15, 4)) * Q_SCALE_60_TO_64).reshape(B, H, T, 60)
+            k_r = quat_act_so4(quat_conj(gl_t[:, :, :, :15]), quat_conj(gr_t[:, :, :, :15]), qkv2[..., 60:120].transpose(1, 2).reshape(B, H, T, 15, 4)).reshape(B, H, T, 60)
+            v_r = quat_act_so4(quat_conj(gl_t), quat_conj(gr_t), qkv2[..., 120:184].transpose(1, 2).reshape(B, H, T, 16, 4)).reshape(B, H, T, 64)
+            z = (lam2.view(1, H, 1) * c2) * Z_SCALE_64
+            s = torch.full_like(z, S_BF16_64)
+            z0 = torch.zeros_like(z)
+            q_ref = torch.cat([q_r, torch.stack([-z, s, -z0, s], dim=-1)], dim=-1)
+            k_ref = torch.cat([k_r, torch.stack([s, z, s, z0], dim=-1)], dim=-1)
+            (q_ref * wq + k_ref * wk + v_r * wv).sum().backward()
+
+            def _rel_err(a: torch.Tensor, b: torch.Tensor) -> float:
+                return round(float((a - b).abs().max().item()) / max(1.0, float(b.abs().max().item())), 7)
+
+            qkv_errs[tag] = {
+                "fwd_q_rel": _rel_err(q, q_ref),
+                "bwd_qkv_rel": _rel_err(qkv.grad, qkv2.grad),
+                "bwd_gl_rel": _rel_err(gl.grad, gl2.grad),
+                "bwd_gr_rel": _rel_err(gr.grad, gr2.grad) if is_so4 else 0.0,
+                "bwd_c_rel": _rel_err(clk.grad, c2.grad),
+                "bwd_lam_rel": _rel_err(lam.grad, lam2.grad),
+            }
+            for k_e, val in qkv_errs[tag].items():
+                assert val < 1e-4, f"Triton QKV {tag}.{k_e} mismatch: {val}"
+
+            # Verify _gauge_out_64_{fwd,bwd} directly on GPU
+            x_o = torch.randn(B, H, T, 64, device="cuda", requires_grad=True)
+            gl_o = quat_exp(torch.randn(B, H, 16, T, 3, device="cuda") * 0.5).detach().requires_grad_(True)
+            gr_o = quat_exp(torch.randn(B, H, 16, T, 3, device="cuda") * 0.5).detach().requires_grad_(True) if is_so4 else gl_o
+            wy = torch.randn(B, T, H * 64, device="cuda")
+            y_op = _gauge_out_64_fwd_op(x_o, gl_o, gr_o, is_so4)
+            (y_op * wy).sum().backward()
+
+            x_o2 = x_o.detach().clone().requires_grad_(True)
+            gl_o2 = gl_o.detach().clone().requires_grad_(True)
+            gr_o2 = gr_o.detach().clone().requires_grad_(True) if is_so4 else gl_o2
+            y_ref = quat_act_so4(
+                gl_o2.permute(0, 1, 3, 2, 4),
+                (gr_o2 if is_so4 else gl_o2).permute(0, 1, 3, 2, 4),
+                x_o2.reshape(B, H, T, 16, 4),
+            ).reshape(B, H, T, 64).transpose(1, 2).reshape(B, T, H * 64)
+            (y_ref * wy).sum().backward()
+
+            out_errs[tag] = {
+                "fwd_y_rel": _rel_err(y_op, y_ref),
+                "bwd_x_rel": _rel_err(x_o.grad, x_o2.grad),
+                "bwd_gl_rel": _rel_err(gl_o.grad, gl_o2.grad),
+                "bwd_gr_rel": _rel_err(gr_o.grad, gr_o2.grad) if is_so4 else 0.0,
+            }
+            for k_e, val in out_errs[tag].items():
+                assert val < 1e-4, f"Triton Out {tag}.{k_e} mismatch: {val}"
+        print(f"  -> Stage 2 PASS: qkv={qkv_errs}, out={out_errs}", flush=True)
+
+        # Stage 3: End-to-end bf16 + split_bf16=True QKV -> FA3 SDPA -> Out + T=16384 forward + bf16 KV agreement
+        print("[Stage 3/5] Verifying bf16 split_bf16=True, T=16384 forward, and bf16 KV-cache parity...", flush=True)
+        bf16_checks: Dict[str, Any] = {}
+        for is_so4 in (False, True):
+            tag = "so4" if is_so4 else "so3"
+            torch.manual_seed(99 + int(is_so4))
+            B, H, T = 2, 4, 256
+            qkv_b = torch.randn(B, T, H, 184, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+            gl_b = quat_exp(torch.randn(B, H, 16, T, 3, device="cuda") * 0.3).detach().requires_grad_(True)
+            gr_b = quat_exp(torch.randn(B, H, 16, T, 3, device="cuda") * 0.3).detach().requires_grad_(True) if is_so4 else gl_b
+            clk_b = torch.cumsum(torch.rand(B, H, T, device="cuda"), dim=-1).detach().requires_grad_(True)
+            lam_b = torch.tensor([0.001, 0.005, 0.02, 0.05], device="cuda", requires_grad=True)
+            q_b, k_b, v_b = _gauge_qkv_60_4_fwd_op(qkv_b, gl_b, gr_b, clk_b, lam_b, is_so4, True)
+            a_b = F.scaled_dot_product_attention(q_b, k_b, v_b, is_causal=True)
+            y_b = _gauge_out_64_fwd_op(a_b, gl_b, gr_b, is_so4)
+            y_b.float().pow(2).mean().backward()
+            assert torch.isfinite(y_b).all() and torch.isfinite(qkv_b.grad).all() and torch.isfinite(clk_b.grad).all()
+            bf16_checks[f"{tag}_split_bf16_ok"] = True
+
+        # Test T=16384 forward + bf16 KV cache + fp32 omega_base preservation across bf16 checkpoint roundtrip
+        cfg = Gauge124MConfig()
+        m_fp32 = GaugeBPETransformer124M(cfg, arm="split_so4_twin_dekker_60_4").to("cuda")
+        orig_ob = m_fp32.blocks[0].attn.omega_base.detach().clone()
+        orig_tb = m_fp32.blocks[0].attn.theta_block.detach().clone()
+        orig_as = m_fp32.blocks[0].attn.axis_scale.detach().clone()
+        tmp_ckpt = Path("/tmp/test_gauge_ckpt.pt")
+        torch.save({"arm": m_fp32.arm, "cfg": cfg.__dict__, "state_dict": serialize_gauge_state_dict(m_fp32)}, tmp_ckpt)
+        m_test = load_saved_gauge_checkpoint(tmp_ckpt, device="cuda", dtype=torch.bfloat16)
+        tmp_ckpt.unlink(missing_ok=True)
+        assert m_test.blocks[0].attn.omega_base.dtype == torch.float32
+        assert m_test.blocks[0].attn.theta_block.dtype == torch.float32
+        assert m_test.blocks[0].attn.axis_scale.dtype == torch.float32
+        assert float((m_test.blocks[0].attn.omega_base - orig_ob).abs().max().item()) == 0.0
+        assert float((m_test.blocks[0].attn.theta_block - orig_tb).abs().max().item()) == 0.0
+        assert float((m_test.blocks[0].attn.axis_scale - orig_as).abs().max().item()) == 0.0
+        del m_fp32
+
+        with torch.no_grad(), torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+            x16k = torch.randint(0, 50304, (1, 16384), device="cuda")
+            lg16k, _, _ = m_test(x16k, last_only=True)
+            assert torch.isfinite(lg16k).all(), "Non-finite output at T=16384!"
+        dummy_val = np.random.default_rng(0).integers(0, 50256, size=512, dtype=np.uint16)
+        kv_chk = check_bf16_kv_agreement(m_test, dummy_val, device="cuda")
+        bf16_checks["ckpt_fp32_freq_bitwise_exact"] = True
+        bf16_checks["T16384_fwd_finite"] = True
+        bf16_checks["bf16_kv_check"] = kv_chk
+        del m_test
+        torch.cuda.empty_cache()
+        print(f"  -> Stage 3 PASS: {bf16_checks}", flush=True)
+
+        # Stage 4 & 5: Benchmark compiled 124M H100 train throughput + CUDAGraph T=1 decode across all 4 arms
+        bench: Dict[str, Any] = {}
+        if not skip_bench:
+            print("[Stage 4/5] Benchmarking compiled 124M H100 train tok/s + CUDAGraph T=1 decode across 4 arms...", flush=True)
+            for arm in VALID_124M_GAUGE_ARMS:
+                ta = time.time()
+                m = GaugeBPETransformer124M(cfg, arm=arm).to("cuda")
+                tps_1k_eager = benchmark_throughput(m, seq_len=1024, batch_size=32, device="cuda", n_warmup=2, n_iters=6)
+                print(f"  [H100] {arm:28s}: eager T1k={tps_1k_eager:,.0f} tok/s ({time.time()-ta:.1f}s) -> compiling...", flush=True)
+                comp = torch.compile(m)
+                tps_1k = benchmark_throughput(comp, seq_len=1024, batch_size=32, device="cuda")
+                print(f"  [H100] {arm:28s}: compiled T1k={tps_1k:,.0f} tok/s ({time.time()-ta:.1f}s) -> T4k...", flush=True)
+                tps_4k = benchmark_throughput(comp, seq_len=4096, batch_size=8, device="cuda")
+                m_bf16 = m.to(dtype=torch.bfloat16).eval()
+                cg1 = benchmark_cudagraph_decode(m_bf16, batch_size=1, prefill_len=1024, gen_len=256, device="cuda")
+                cg32 = benchmark_cudagraph_decode(m_bf16, batch_size=32, prefill_len=1024, gen_len=256, device="cuda")
+                bench[arm] = {
+                    "params": m.count_parameters(),
+                    "d_ff": m.d_ff,
+                    "eager_tok_s_T1024": tps_1k_eager,
+                    "compiled_tok_s_T1024": tps_1k,
+                    "compiled_tok_s_T4096": tps_4k,
+                    "ratio_vs_rope_497k": round(tps_1k / 497000.0, 3),
+                    "cudagraph_B1_tok_s": cg1["cudagraph_tok_per_sec"],
+                    "cudagraph_B32_tok_s": cg32["cudagraph_tok_per_sec"],
+                }
+                print(
+                    f"  [H100] {arm:28s}: d_ff={m.d_ff} params={m.count_parameters():,d} | "
+                    f"T1k={tps_1k:,.0f} ({tps_1k/497000:.3f}x RoPE), T4k={tps_4k:,.0f} | "
+                    f"CG B1={cg1['cudagraph_tok_per_sec']:,.0f}, B32={cg32['cudagraph_tok_per_sec']:,.0f} ({time.time()-ta:.1f}s)",
+                    flush=True,
+                )
+                del m, m_bf16, comp
+                torch.cuda.empty_cache()
+        else:
+            print("[Stage 4/5] Skipped 4-arm throughput bench (skip_bench=True).", flush=True)
+
+        elapsed = round(time.time() - t0, 2)
+        print(f"[Stage 5/5] Complete in {elapsed:.1f}s (~${elapsed * H100_RATE_PER_SEC:.4f})", flush=True)
+        return {
+            "scan_errs": scan_errs,
+            "qkv_errs": qkv_errs,
+            "out_errs": out_errs,
+            "bf16_checks": bf16_checks,
+            "h100_124m_bench": bench,
+            "elapsed_sec": elapsed,
+            "est_usd": round(elapsed * H100_RATE_PER_SEC, 4),
+        }
+
+    @app.function(image=image, gpu="H100", volumes={"/cache": data_vol}, timeout=7200)
+    def train_and_audit_gauge_124m_arm(
+        arm: str,
+        seed: int = 0,
+        steps: int = 7630,
+        force_retrain: bool = False,
+    ) -> Dict[str, Any]:
+        """Train 500M-token 124M Quaternionic Gauge arm (exact Paper-1 setup) + full unified audit."""
+        import tiktoken
+        from datasets import load_dataset
+
+        torch.set_float32_matmul_precision("high")
+        t_total0 = time.time()
+        data_vol.reload()
+
+        cache_dir = Path("/cache/fineweb_edu_gpt2")
+        train_mm = np.memmap(cache_dir / "train_505M.bin", dtype=np.uint16, mode="r")
+        val_mm = np.memmap(cache_dir / "val_5M.bin", dtype=np.uint16, mode="r")
+        code_mm = np.memmap(cache_dir / "val_python_structured_2M.bin", dtype=np.uint16, mode="r")
+        docs16k_path = cache_dir / "val_single_doc_16k_n64.npy"
+        docs16k = np.load(docs16k_path) if docs16k_path.exists() else None
+        cues = json.loads((cache_dir / "cues_meta.json").read_text())
+
+        cfg = Gauge124MConfig()
+        ckpt_dir = Path("/cache/gauge_checkpoints")
+        ckpt_dir.mkdir(parents=True, exist_ok=True)
+        ckpt_path = ckpt_dir / f"{arm}_124m_{steps}steps_s{seed}.pt"
+
+        torch.manual_seed(seed)
+        np.random.seed(seed)
+
+        if ckpt_path.exists() and not force_retrain:
+            obj = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+            if int(obj.get("steps", -1)) != steps:
+                raise RuntimeError(f"Checkpoint {ckpt_path} steps={obj.get('steps')} != {steps}")
+            train_wall_sec = float(obj.get("train_wall_sec", 0.0))
+            val_131m = obj["val_131m"]
+            tps_1k = obj["throughput"]["tok_per_sec_T1024"]
+            tps_4k = obj["throughput"]["tok_per_sec_T4096"]
+            print(f"[{arm} s{seed}] Loaded saved checkpoint (1.31M FW={val_131m['val_loss_nats']:.4f})", flush=True)
+        else:
+            raw_model = GaugeBPETransformer124M(cfg, arm=arm).to("cuda")
+            comp_model = torch.compile(raw_model)
+
+            # Exclude omega_base (3D spectral base freq tensor) and all 1D params from weight_decay!
+            decay_p = [p for n, p in raw_model.named_parameters() if p.requires_grad and p.dim() >= 2 and not n.endswith("omega_base")]
+            nodecay_p = [p for n, p in raw_model.named_parameters() if p.requires_grad and (p.dim() < 2 or n.endswith("omega_base"))]
+            opt = torch.optim.AdamW(
+                [{"params": decay_p, "weight_decay": 0.1}, {"params": nodecay_p, "weight_decay": 0.0}],
+                lr=6e-4,
+                betas=(0.9, 0.95),
+                fused=True,
+            )
+
+            seq_len = 1024
+            micro_bs = 32
+            grad_accum = 2
+            lr_max, lr_min = 6e-4, 6e-5
+            warmup = min(200, max(1, steps // 10))
+            amp = torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+
+            # Exact Paper-1 random independent window sampling (`np.random.default_rng(1000 + 31 * seed)`)
+            rng = np.random.default_rng(1000 + 31 * seed)
+            tokens_per_step = micro_bs * grad_accum * seq_len
+            max_start = max(1, len(train_mm) - seq_len - 2)
+            t_train0 = time.time()
+            running_loss = 0.0
+            comp_model.train()
+
+            for step in range(1, steps + 1):
+                if step <= warmup:
+                    lr = lr_max * (step / warmup)
+                else:
+                    prog = (step - warmup) / max(1, steps - warmup)
+                    lr = lr_min + 0.5 * (lr_max - lr_min) * (1.0 + math.cos(math.pi * prog))
+                for pg in opt.param_groups:
+                    pg["lr"] = lr
+
+                opt.zero_grad(set_to_none=True)
+                step_loss = 0.0
+                for _ in range(grad_accum):
+                    starts = rng.integers(0, max_start, size=micro_bs)
+                    x_np = np.stack([train_mm[s : s + seq_len] for s in starts]).astype(np.int64)
+                    y_np = np.stack([train_mm[s + 1 : s + 1 + seq_len] for s in starts]).astype(np.int64)
+                    x = torch.from_numpy(x_np).to("cuda", non_blocking=True)
+                    y = torch.from_numpy(y_np).to("cuda", non_blocking=True)
+                    with amp:
+                        _, loss, _ = comp_model(x, targets=y)
+                    assert loss is not None
+                    (loss / grad_accum).backward()
+                    step_loss += float(loss.item()) / grad_accum
+
+                torch.nn.utils.clip_grad_norm_(raw_model.parameters(), 1.0)
+                opt.step()
+                running_loss += step_loss
+
+                if step % 500 == 0 or step == steps:
+                    denom = 500 if (step % 500 == 0) else (step % 500)
+                    avg_l = running_loss / max(1, denom)
+                    running_loss = 0.0
+                    el = time.time() - t_train0
+                    tps = (step * tokens_per_step) / max(1e-3, el)
+                    print(
+                        f"[{arm} s{seed}] step {step:4d}/{steps} | train_loss={avg_l:.4f} | lr={lr:.2e} | {tps:,.0f} tok/s ({el:.0f}s)",
+                        flush=True,
+                    )
+
+            train_wall_sec = round(time.time() - t_train0, 2)
+            val_131m = evaluate_lm_loss_131m(raw_model, val_mm, seq_len=1024, batch_size=32, n_batches=40, device="cuda")
+            tps_1k = benchmark_throughput(comp_model, seq_len=1024, batch_size=32, device="cuda")
+            tps_4k = benchmark_throughput(comp_model, seq_len=4096, batch_size=8, device="cuda")
+
+            torch.save(
+                {
+                    "arm": arm,
+                    "seed": seed,
+                    "steps": steps,
+                    "cfg": cfg.__dict__,
+                    "params": raw_model.count_parameters(),
+                    "d_ff": raw_model.d_ff,
+                    "val_131m": val_131m,
+                    "train_wall_sec": train_wall_sec,
+                    "throughput": {"tok_per_sec_T1024": tps_1k, "tok_per_sec_T4096": tps_4k},
+                    "state_dict": serialize_gauge_state_dict(raw_model),
+                },
+                ckpt_path,
+            )
+            data_vol.commit()
+            del comp_model, raw_model, opt
+            torch.cuda.empty_cache()
+
+        # Unified audit on the saved bf16 checkpoint (100% identical to Paper 1 modal_reviewer2_v04_closure.py!)
+        enc = tiktoken.get_encoding("gpt2")
+        indent_tables = build_bpe_indentation_tables(enc, enc.eot_token)
+        lambada_rows = [r["text"] for r in load_dataset("EleutherAI/lambada_openai", split="test")]
+        wt_ds = load_dataset("Salesforce/wikitext", "wikitext-103-raw-v1", split="test")
+        wt_tokens = np.asarray(enc.encode_ordinary("\n\n".join(t for t in wt_ds["text"] if t)), dtype=np.uint16)
+
+        m_unprobed = load_saved_gauge_checkpoint(ckpt_path, device="cuda", dtype=torch.bfloat16)
+
+        fw5m = eval_full_disjoint_shard(m_unprobed, val_mm, seq_len=1024, device="cuda")
+        wt = eval_full_disjoint_shard(m_unprobed, wt_tokens, seq_len=1024, device="cuda")
+        lam = eval_lambada_openai(m_unprobed, enc, lambada_rows, device="cuda")
+        py_res = eval_structured_code_stratified(m_unprobed, code_mm, indent_tables, seq_len=1024, device="cuda")
+        kv_agree = check_bf16_kv_agreement(m_unprobed, val_mm, device="cuda")
+        cg1 = benchmark_cudagraph_decode(m_unprobed, batch_size=1, prefill_len=1024, gen_len=256, device="cuda")
+        cg32 = benchmark_cudagraph_decode(m_unprobed, batch_size=32, prefill_len=1024, gen_len=256, device="cuda")
+        layer_diags = summarize_12layer_nonabelian_diagnostics(m_unprobed, val_mm, cues["boundary_tokens"], device="cuda")
+
+        horizon: Dict[str, Any] = {}
+        for T_ext, n_seqs, bs in [(4096, 128, 4), (8192, 64, 2), (16384, 32, 1)]:
+            horizon[f"T{T_ext}"] = eval_per_position_lm_loss(
+                m_unprobed, val_mm, seq_len=T_ext, batch_size=bs, n_seqs=n_seqs, device="cuda"
+            )
+
+        doc16k_raw = eval_single_doc_16k(m_unprobed, docs16k, device="cuda") if docs16k is not None else None
+        m_unprobed.set_vault_mscale(True, orig_max_len=1024)
+        stream16k_vm = eval_per_position_lm_loss(m_unprobed, val_mm, seq_len=16384, batch_size=1, n_seqs=32, device="cuda")
+        doc16k_vm = eval_single_doc_16k(m_unprobed, docs16k, device="cuda") if docs16k is not None else None
+        m_unprobed.set_vault_mscale(False, orig_max_len=1024)
+
+        # 100%-Frozen-Clock 1k/4k/8k/16k Multi-Key KV-Overwrite Probe (both vault_mscale=False and True)
+        m_probed, frozen_kv_raw = run_frozen_clock_probe_and_long_kv_eval(
+            unprobed_model=m_unprobed,
+            train_tokens=train_mm,
+            val_tokens=val_mm,
+            cue_bundle=cues,
+            probe_steps=400,
+            seq_len=1024,
+            micro_batch_size=32,
+            eval_seq_lengths=(1024, 4096, 8192, 16384),
+            n_eval_kv=128,
+            device="cuda",
+        )
+        m_probed.set_vault_mscale(True, orig_max_len=1024)
+        frozen_kv_vm = evaluate_bpe_long_context_kv(
+            m_probed,
+            val_tokens=val_mm,
+            cue_bundle=cues,
+            seq_lengths=(4096, 8192, 16384),
+            batch_size=16,
+            n_eval=128,
+            device="cuda",
+        )
+        m_probed.set_vault_mscale(False, orig_max_len=1024)
+
+        total_sec = round(time.time() - t_total0, 2)
+        out = {
+            "arm": arm,
+            "seed": seed,
+            "params": m_unprobed.count_parameters(),
+            "d_ff": m_unprobed.d_ff,
+            "steps": steps,
+            "train_wall_sec": train_wall_sec,
+            "total_wall_sec": total_sec,
+            "est_usd": round(total_sec * H100_RATE_PER_SEC, 3),
+            "throughput": {
+                "tok_per_sec_T1024": tps_1k,
+                "tok_per_sec_T4096": tps_4k,
+                "cudagraph_B1_tok_s": cg1["cudagraph_tok_per_sec"],
+                "cudagraph_B32_tok_s": cg32["cudagraph_tok_per_sec"],
+            },
+            "fineweb_1_31M": val_131m,
+            "fineweb_full_5M": fw5m,
+            "wikitext103": wt,
+            "lambada": lam,
+            "python_code": py_res,
+            "bf16_kv_agreement": kv_agree,
+            "horizon_4k_8k_16k": horizon,
+            "stream16k_vault_mscale": stream16k_vm,
+            "doc16k_n64_raw": doc16k_raw,
+            "doc16k_n64_vault_mscale": doc16k_vm,
+            "frozen_clock_kv_raw": frozen_kv_raw,
+            "frozen_clock_kv_vault_mscale": frozen_kv_vm,
+            "layer_nonabelian_diagnostics": layer_diags,
+        }
+        res_dir = Path("/cache/gauge_results")
+        res_dir.mkdir(parents=True, exist_ok=True)
+        (res_dir / f"{arm}_124m_s{seed}.json").write_text(json.dumps(out, indent=2))
+        data_vol.commit()
+        return out
+
+    @app.local_entrypoint()
+    def main(
+        mode: str = "triton-smoke",
+        arms: str = "split_so3_globe_dekker_60_4,split_so4_twin_dekker_60_4",
+        seed: int = 0,
+        steps: int = 7630,
+        force_retrain: bool = False,
+        skip_bench: bool = False,
+    ) -> None:
+        out_dir = _REPO_DIR / "results"
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        if mode == "triton-smoke":
+            res = run_h100_triton_smoke_and_bench.remote(skip_bench=skip_bench)
+            p = out_dir / ("h100_triton_smoke_quick.json" if skip_bench else "h100_triton_smoke_bench.json")
+            p.write_text(json.dumps(res, indent=2))
+            print(json.dumps(res, indent=2))
+            print(f"\nSaved -> {p}")
+            return
+
+        if mode == "train":
+            arm_list = [a.strip() for a in arms.split(",") if a.strip()]
+            for a in arm_list:
+                if a not in VALID_124M_GAUGE_ARMS:
+                    raise ValueError(f"Unknown arm {a!r}; expected subset of {VALID_124M_GAUGE_ARMS}")
+            print(f"Launching {len(arm_list)} parallel 124M H100 runs ({steps} steps, s{seed}): {arm_list}", flush=True)
+            call_args = [(a, seed, steps, force_retrain) for a in arm_list]
+            results = list(train_and_audit_gauge_124m_arm.starmap(call_args))
+            out_path = out_dir / f"gauge_124m_pilot_s{seed}.json"
+            out_path.write_text(json.dumps(results, indent=2))
+            print("\n=== 124M Quaternionic Gauge Pilot Summary ===")
+            for r in results:
+                d16 = r["doc16k_n64_vault_mscale"]["quarter_means_nats"][3] if r["doc16k_n64_vault_mscale"] else float("nan")
+                fk = r["frozen_clock_kv_vault_mscale"]
+                jk_mean = float(np.mean([x["jk_to_i_ratio"] for x in r["layer_nonabelian_diagnostics"]]))
+                print(
+                    f"  {r['arm']:28s} | FW1.31M={r['fineweb_1_31M']['val_loss_nats']:.4f} | FW5M={r['fineweb_full_5M']['nll_nats']:.4f} | "
+                    f"WT103={r['wikitext103']['ppl']:.2f} | LAMBADA={r['lambada']['lambada_ppl']:.1f} ({r['lambada']['lambada_acc']*100:.2f}%) | "
+                    f"PyPPL={r['python_code']['code_all_ppl']:.2f} (ind12={r['python_code']['code_first_tok_indent12_nll']:.3f}) | "
+                    f"16kQ4={d16:.4f} | KV16kP={fk['T16384_prose_overwritten_acc']:.2f}/{fk['T16384_prose_untouched_acc']:.2f} | "
+                    f"jk/i={jk_mean:.3f} | T1k={r['throughput']['tok_per_sec_T1024']:,.0f} tok/s (${r['est_usd']:.2f})"
+                )
+            print(f"Saved -> {out_path}")
+            return
+
+        raise ValueError(f"Unknown mode {mode!r}; expected 'triton-smoke' or 'train'")
