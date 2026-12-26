@@ -1366,8 +1366,10 @@ class GaugeAttention124M(nn.Module):
         return ret
 
     def set_vault_mscale(self, enabled: bool = True, orig_max_len: int = 1024) -> None:
+        if isinstance(orig_max_len, bool) or not isinstance(orig_max_len, int) or orig_max_len < 1:
+            raise ValueError(f"orig_max_len must be a positive int, got {orig_max_len!r}")
         self.vault_mscale = bool(enabled)
-        self.vault_orig_max_len = int(orig_max_len)
+        self.vault_orig_max_len = orig_max_len
 
     def get_gammas(self) -> Optional[torch.Tensor]:
         if self.gamma_logit is None:
@@ -1520,9 +1522,22 @@ class GaugeAttention124M(nn.Module):
         """Exact prefill or incremental T=1 write-once immutable KV-cache forward pass."""
         B, T, _ = x.shape
         end_pos = start_pos + T
+        if start_pos < 0 or end_pos > k_cache.shape[2]:
+            raise ValueError(
+                f"KV cache out of bounds: start_pos={start_pos}, T={T}, capacity={k_cache.shape[2]}"
+            )
         qkv = self.qkv_compact(x).view(B, T, self.n_heads, 184)
-        if self.split_bf16 and (x.dtype == torch.float16 or qkv.dtype == torch.float16):
+        if self.split_bf16 and (
+            x.dtype == torch.float16
+            or qkv.dtype == torch.float16
+            or k_cache.dtype == torch.float16
+            or v_cache.dtype == torch.float16
+        ):
             raise ValueError("Dekker 60+4 requires bf16 or fp32.")
+        if k_cache.dtype != qkv.dtype or v_cache.dtype != qkv.dtype:
+            raise ValueError(
+                f"KV cache dtype mismatch: qkv={qkv.dtype}, k_cache={k_cache.dtype}, v_cache={v_cache.dtype}"
+            )
         g_eff, new_ema = self._compute_clock(
             x, prev_ema=None if start_pos == 0 else ema_state
         )
@@ -1742,9 +1757,11 @@ class GaugeBPETransformer124M(nn.Module):
             nn.init.normal_(blk.mlp[2].weight, mean=0.0, std=res_std)
 
     def count_parameters(self) -> int:
-        return sum(p.numel() for p in self.parameters() if p.requires_grad)
+        return sum(p.numel() for p in self.parameters())
 
     def set_vault_mscale(self, enabled: bool = True, orig_max_len: int = 1024) -> None:
+        if isinstance(orig_max_len, bool) or not isinstance(orig_max_len, int) or orig_max_len < 1:
+            raise ValueError(f"orig_max_len must be a positive int, got {orig_max_len!r}")
         for blk in self.blocks:
             blk.attn.set_vault_mscale(enabled=enabled, orig_max_len=orig_max_len)
 
@@ -1808,6 +1825,18 @@ class GaugeBPETransformer124M(nn.Module):
         return_all_logits: bool = False,
     ) -> torch.Tensor:
         start_pos = int(cache["pos"])
+        end_pos = start_pos + idx.shape[1]
+        cap = cache["k"][0].shape[2]
+        if start_pos < 0 or end_pos > cap:
+            raise ValueError(f"KV cache out of bounds: start_pos={start_pos}, T={idx.shape[1]}, capacity={cap}")
+        k0_dt = cache["k"][0].dtype
+        for li in range(len(self.blocks)):
+            if cache["k"][li].dtype != k0_dt or cache["v"][li].dtype != k0_dt:
+                raise ValueError(
+                    f"Heterogeneous KV cache dtypes at layer {li}: k={cache['k'][li].dtype}, v={cache['v'][li].dtype}, expected={k0_dt}"
+                )
+        if k0_dt == torch.float16 and any(blk.attn.split_bf16 for blk in self.blocks):
+            raise ValueError("Dekker 60+4 requires bf16 or fp32.")
         x = self.tok_emb(idx)
         for li, blk in enumerate(self.blocks):
             a_out = blk.attn.forward_with_kv_cache(
@@ -1822,6 +1851,6 @@ class GaugeBPETransformer124M(nn.Module):
             )
             x = x + a_out
             x = x + blk.mlp(blk.norm2(x))
-        cache["pos"] = start_pos + idx.shape[1]
+        cache["pos"] = end_pos
         x = self.final_norm(x)
         return self.lm_head(x) if return_all_logits else self.lm_head(x[:, -1:, :])

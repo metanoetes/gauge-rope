@@ -408,36 +408,35 @@ def test_a5_mqar_joint_and_semantic_offset_generators() -> None:
     assert xs.shape[0] == 32 and ys.shape == (32,) and ks.shape == (32,)
     assert int(ys.min()) >= 0 and int(ys.max()) < CONTENT_VOCAB
 
-    # 2. A5-MQAR joint generator: disjoint vocab, exact state->value lookup, zero prefix leakage
-    for n_mv, flen in ((0, 0), (24, 8)):
-        x, y_seq, final_y = generate_a5_mqar_joint_batch(64, n_keys=16, n_moves=n_mv, rng=rng, filler_len=flen)
-        tot = n_mv + flen
-        assert x.shape == (64, 2 * 16 + 2 + tot)
-        assert y_seq.shape == x.shape and final_y.shape == (64,)
-        assert int(x.min()) >= 0 and int(x.max()) < A5_MQAR_VOCAB
-        # Prefix & START positions must NEVER be supervised
-        assert (y_seq[:, : 2 * 16 + 1] == -100).all()
-        assert (x[:, 2 * 16] == A5_MQAR_START_TOK).all()
-        # Final position is always supervised and equals final_y
-        assert torch.equal(y_seq[:, -1], final_y)
-        # Verify exact A_5 state transitions starting from KEY(s_0) match key->value table
-        for b in range(16):
-            kv = {}
-            for ki in range(16):
-                k_state = int(x[b, 2 * ki].item()) - A5_MQAR_KEY_BASE
-                val = int(x[b, 2 * ki + 1].item())
-                assert 0 <= k_state < A5_ORDER and 0 <= val < CONTENT_VOCAB
-                kv[k_state] = val
-            assert len(kv) == 16  # 16 distinct keys
-            st = int(x[b, 2 * 16 + 1].item()) - A5_MQAR_KEY_BASE
-            assert 0 <= st < A5_ORDER
-            assert int(y_seq[b, 2 * 16 + 1].item()) == (kv[st] if st in kv else -100)
-            for t in range(tot):
-                mv = int(x[b, 2 * 16 + 2 + t].item()) - A5_MQAR_MOVE_BASE
-                st = int(A5_MUL[A5_GENS[mv], st])
-                expected = kv[st] if st in kv else -100
-                assert int(y_seq[b, 2 * 16 + 2 + t].item()) == expected
-            assert kv[st] == int(final_y[b].item())
+    # 2. A5-MQAR joint + warm-up generators: disjoint vocab, exact state->value lookup, zero prefix leakage
+    from gauge_rope.tasks import generate_a5_mqar_warmup_batch
+
+    xw, yw = generate_a5_mqar_warmup_batch(16, n_keys=8, n_queries=8, rng=rng)
+    assert xw.shape == (16, 2 * 8 + 1 + 8) and (yw[:, : 2 * 8 + 1] == -100).all()
+    assert (yw[:, 2 * 8 + 1 :] >= 0).all()
+
+    x, y_seq, final_y = generate_a5_mqar_joint_batch(64, n_keys=16, n_moves=24, rng=rng, filler_len=8)
+    assert x.shape == (64, 2 * 16 + 1 + 32)
+    assert y_seq.shape == x.shape and final_y.shape == (64,)
+    assert int(x.min()) >= 0 and int(x.max()) < A5_MQAR_VOCAB
+    assert (y_seq[:, : 2 * 16 + 1] == -100).all()
+    assert (x[:, 2 * 16] == A5_MQAR_START_TOK).all()
+    assert torch.equal(y_seq[:, -1], final_y)
+    for b in range(16):
+        kv = {}
+        for ki in range(16):
+            k_state = int(x[b, 2 * ki].item()) - A5_MQAR_KEY_BASE
+            val = int(x[b, 2 * ki + 1].item())
+            assert 0 <= k_state < A5_ORDER and 0 <= val < CONTENT_VOCAB
+            kv[k_state] = val
+        assert len(kv) == 16
+        st = A5_IDENTITY
+        for t in range(32):
+            mv = int(x[b, 2 * 16 + 1 + t].item()) - A5_MQAR_MOVE_BASE
+            st = int(A5_MUL[A5_GENS[mv], st])
+            expected = kv[st] if st in kv else -100
+            assert int(y_seq[b, 2 * 16 + 1 + t].item()) == expected
+        assert kv[st] == int(final_y[b].item())
 
 
 if __name__ == "__main__":

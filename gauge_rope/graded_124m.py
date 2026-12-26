@@ -1076,6 +1076,10 @@ def _graded_qkv_60_4_fwd_op(
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Role-split forward QKV + 60+4 Dekker assembly (`Vault` NoPE / `Abelian` SO(2) / `Graded` SO(2)+SO(3))."""
     B, T, H, _ = qkv_compact.shape
+    if not (1 <= n_na_blocks <= 8):
+        raise ValueError(f"n_na_blocks must be in [1, 8] for 8-lane Triton kernel, got {n_na_blocks}")
+    if n_vault < 0 or n_abelian < 0 or (n_vault + n_abelian) > H:
+        raise ValueError(f"Invalid head split n_vault={n_vault}, n_abelian={n_abelian} for H={H}")
     h_na_start = n_vault + n_abelian
     h_na = H - h_na_start
     if HAS_TRITON and qkv_compact.is_cuda:
@@ -1229,6 +1233,10 @@ def _graded_qkv_60_4_bwd_op(
     n_na_blocks: int,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     B, T, H, _ = qkv_compact.shape
+    if not (1 <= n_na_blocks <= 8):
+        raise ValueError(f"n_na_blocks must be in [1, 8] for 8-lane Triton kernel, got {n_na_blocks}")
+    if n_vault < 0 or n_abelian < 0 or (n_vault + n_abelian) > H:
+        raise ValueError(f"Invalid head split n_vault={n_vault}, n_abelian={n_abelian} for H={H}")
     h_na_start = n_vault + n_abelian
     h_na = H - h_na_start
     if HAS_TRITON and qkv_compact.is_cuda:
@@ -1458,6 +1466,10 @@ def _graded_out_64_fwd_op(
     n_na_blocks: int,
 ) -> torch.Tensor:
     B, H, T, _ = x_bhtd.shape
+    if not (1 <= n_na_blocks <= 8):
+        raise ValueError(f"n_na_blocks must be in [1, 8] for 8-lane Triton kernel, got {n_na_blocks}")
+    if n_vault < 0 or n_abelian < 0 or (n_vault + n_abelian) > H:
+        raise ValueError(f"Invalid head split n_vault={n_vault}, n_abelian={n_abelian} for H={H}")
     h_na_start = n_vault + n_abelian
     h_na = H - h_na_start
     if HAS_TRITON and x_bhtd.is_cuda:
@@ -1534,6 +1546,10 @@ def _graded_out_64_bwd_op(
     n_na_blocks: int,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     B, H, T, _ = x_bhtd.shape
+    if not (1 <= n_na_blocks <= 8):
+        raise ValueError(f"n_na_blocks must be in [1, 8] for 8-lane Triton kernel, got {n_na_blocks}")
+    if n_vault < 0 or n_abelian < 0 or (n_vault + n_abelian) > H:
+        raise ValueError(f"Invalid head split n_vault={n_vault}, n_abelian={n_abelian} for H={H}")
     h_na_start = n_vault + n_abelian
     h_na = H - h_na_start
     if HAS_TRITON and x_bhtd.is_cuda:
@@ -1819,8 +1835,10 @@ class GradedGaugeAttention124M(nn.Module):
         return ret
 
     def set_vault_mscale(self, enabled: bool = True, orig_max_len: int = 1024) -> None:
+        if isinstance(orig_max_len, bool) or not isinstance(orig_max_len, int) or orig_max_len < 1:
+            raise ValueError(f"orig_max_len must be a positive int, got {orig_max_len!r}")
         self.vault_mscale = bool(enabled)
-        self.vault_orig_max_len = int(orig_max_len)
+        self.vault_orig_max_len = orig_max_len
 
     def get_gammas(self) -> Optional[torch.Tensor]:
         if self.gamma_logit is None:
@@ -1981,12 +1999,16 @@ class GradedGaugeAttention124M(nn.Module):
 
         diag: Optional[Dict[str, torch.Tensor]] = None
         if return_diagnostics:
+            n_slow = max(1, self.n_graded // 2)
             diag = {
+                "g": g_clk_full[:, self.n_vault :].detach(),
                 "g_clk": g_clk_full.detach(),
                 "g_na_spin": g_na_spin.detach(),
                 "clock": clock.detach(),
                 "i_axis_mag": omega_na[..., 0].abs().mean().detach(),
                 "jk_nonabelian_mag": omega_na[..., 1:3].abs().mean().detach(),
+                "i_slow_mag": omega_na[:, :n_slow, :, :, 0].abs().mean().detach(),
+                "jk_slow_mag": omega_na[:, :n_slow, :, :, 1:3].abs().mean().detach(),
             }
         return self.o_proj(out_btd), diag
 
@@ -2003,10 +2025,22 @@ class GradedGaugeAttention124M(nn.Module):
         """Exact prefill or incremental T=1 write-once immutable KV-cache forward pass."""
         B, T, _ = x.shape
         end_pos = start_pos + T
+        if start_pos < 0 or end_pos > k_cache.shape[2]:
+            raise ValueError(
+                f"KV cache out of bounds: start_pos={start_pos}, T={T}, capacity={k_cache.shape[2]}"
+            )
         qkv = self.qkv_compact(x).view(B, T, self.n_heads, 184)
-        if self.split_bf16 and (x.dtype == torch.float16 or qkv.dtype == torch.float16):
+        if self.split_bf16 and (
+            x.dtype == torch.float16
+            or qkv.dtype == torch.float16
+            or k_cache.dtype == torch.float16
+            or v_cache.dtype == torch.float16
+        ):
             raise ValueError("Dekker 60+4 requires bf16 or fp32.")
-
+        if k_cache.dtype != qkv.dtype or v_cache.dtype != qkv.dtype:
+            raise ValueError(
+                f"KV cache dtype mismatch: qkv={qkv.dtype}, k_cache={k_cache.dtype}, v_cache={v_cache.dtype}"
+            )
         g_clk_full, g_na_spin, new_ema = self._compute_clocks(
             x, prev_ema=None if start_pos == 0 else ema_state
         )
@@ -2231,12 +2265,23 @@ class GradedGaugeBPETransformer124M(nn.Module):
         return sum(p.numel() for p in self.parameters())
 
     def set_vault_mscale(self, enabled: bool = True, orig_max_len: int = 1024) -> None:
+        if isinstance(orig_max_len, bool) or not isinstance(orig_max_len, int) or orig_max_len < 1:
+            raise ValueError(f"orig_max_len must be a positive int, got {orig_max_len!r}")
         for blk in self.blocks:
             blk.attn.set_vault_mscale(enabled=enabled, orig_max_len=orig_max_len)
 
-    def allocate_kv_cache(
-        self, batch_size: int, max_seq_len: int, device: torch.device, dtype: torch.dtype
+    def set_rope_scaling(self, mode: str = "none", orig_max_len: int = 1024) -> None:
+        # Compatibility hook with Paper 1's eval harness (no-op for native gauge clocks)
+        _ = (mode, orig_max_len)
+
+    def init_kv_cache(
+        self,
+        batch_size: int,
+        max_seq_len: int,
+        device: torch.device | str,
+        dtype: torch.dtype = torch.bfloat16,
     ) -> Dict[str, Any]:
+        L = self.cfg.n_layers
         H = self.cfg.n_heads
         H_act = H - self.cfg.n_vault
         H_gr = H - self.cfg.n_vault - self.cfg.n_abelian
@@ -2260,22 +2305,51 @@ class GradedGaugeBPETransformer124M(nn.Module):
             "ema": ema_states,
             "clock": cum_clocks,
             "gl": gl_states,
+            "gr": [None] * L,
+            "pos": 0,
         }
 
     def forward(
-        self, idx: torch.Tensor, return_diagnostics: bool = False
-    ) -> Tuple[torch.Tensor, Optional[List[Dict[str, torch.Tensor]]]]:
+        self,
+        idx: torch.Tensor,
+        targets: Optional[torch.Tensor] = None,
+        return_diagnostics: bool = False,
+        last_only: bool = False,
+    ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Optional[List[Dict[str, torch.Tensor]]]]:
         x = self.tok_emb(idx)
         diags: Optional[List[Dict[str, torch.Tensor]]] = [] if return_diagnostics else None
         for blk in self.blocks:
             x, d = blk(x, return_diagnostics=return_diagnostics)
             if diags is not None and d is not None:
                 diags.append(d)
-        return self.lm_head(self.final_norm(x)), diags
+        x = self.final_norm(x)
+        if targets is not None:
+            logits = self.lm_head(x)
+            loss = F.cross_entropy(logits.reshape(-1, logits.size(-1)), targets.reshape(-1))
+            return logits, loss, diags
+        if last_only:
+            return self.lm_head(x[:, -1:, :]), None, diags
+        return self.lm_head(x), None, diags
 
     def forward_with_kv_cache(
-        self, idx: torch.Tensor, cache: Dict[str, Any], start_pos: int
+        self,
+        idx: torch.Tensor,
+        cache: Dict[str, Any],
+        return_all_logits: bool = False,
     ) -> torch.Tensor:
+        start_pos = int(cache["pos"])
+        end_pos = start_pos + idx.shape[1]
+        cap = cache["k"][0].shape[2]
+        if start_pos < 0 or end_pos > cap:
+            raise ValueError(f"KV cache out of bounds: start_pos={start_pos}, T={idx.shape[1]}, capacity={cap}")
+        k0_dt = cache["k"][0].dtype
+        for li in range(len(self.blocks)):
+            if cache["k"][li].dtype != k0_dt or cache["v"][li].dtype != k0_dt:
+                raise ValueError(
+                    f"Heterogeneous KV cache dtypes at layer {li}: k={cache['k'][li].dtype}, v={cache['v'][li].dtype}, expected={k0_dt}"
+                )
+        if k0_dt == torch.float16 and any(blk.attn.split_bf16 for blk in self.blocks):
+            raise ValueError("Dekker 60+4 requires bf16 or fp32.")
         x = self.tok_emb(idx)
         for li, blk in enumerate(self.blocks):
             a_out = blk.attn.forward_with_kv_cache(
@@ -2289,4 +2363,6 @@ class GradedGaugeBPETransformer124M(nn.Module):
             )
             x = x + a_out
             x = x + blk.mlp(blk.norm2(x))
-        return self.lm_head(self.final_norm(x))
+        cache["pos"] = end_pos
+        x = self.final_norm(x)
+        return self.lm_head(x) if return_all_logits else self.lm_head(x[:, -1:, :])

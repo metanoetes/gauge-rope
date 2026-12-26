@@ -38,6 +38,7 @@ from gauge_rope.layers import quat_act_so4, quat_conj, quat_exp, quat_mul, quat_
 from modal_gauge_124m import (
     GAUGE_CLOCK_PARAM_SUBSTRINGS,
     build_bpe_indentation_tables,
+    check_bf16_kv_agreement,
     freeze_all_gauge_clock_and_decay_parameters,
     load_saved_gauge_checkpoint,
     serialize_gauge_state_dict,
@@ -338,13 +339,13 @@ def test_opcheck_noncontiguous_compile_grad_cast_and_fp16_guard() -> None:
     torch.manual_seed(77)
     B, H, T = 2, 3, 12
 
-    # 1. opcheck on non-contiguous inputs for ALL 6 custom ops (fwd & bwd)
+    # 1. opcheck("ALL") on non-contiguous inputs for ALL 6 custom ops (fwd & bwd)
     u_nc = quat_exp(torch.randn(B, H, T, 4, 3) * 0.4).permute(0, 1, 3, 2, 4)  # non-contiguous!
     assert not u_nc.is_contiguous()
-    torch.library.opcheck(_quat_scan_fwd_op, (u_nc,), test_utils=("test_schema", "test_faketensor"))
+    torch.library.opcheck(_quat_scan_fwd_op, (u_nc,), test_utils="ALL")
     g_out = _quat_scan_fwd_op(u_nc)
     dg_nc = torch.randn(B, H, T, 4, 4).permute(0, 1, 3, 2, 4)
-    torch.library.opcheck(_quat_scan_bwd_op, (u_nc, g_out, dg_nc), test_utils=("test_schema", "test_faketensor"))
+    torch.library.opcheck(_quat_scan_bwd_op, (u_nc, g_out, dg_nc), test_utils="ALL")
 
     qkv_nc = torch.randn(B, H, T, 184).transpose(1, 2)
     gl_nc = quat_exp(torch.randn(B, H, T, 16, 3) * 0.4).permute(0, 1, 3, 2, 4)
@@ -358,18 +359,18 @@ def test_opcheck_noncontiguous_compile_grad_cast_and_fp16_guard() -> None:
     dy_nc = torch.randn(T, B, H * 64).transpose(0, 1)
     for is_so4 in (False, True):
         torch.library.opcheck(
-            _gauge_qkv_60_4_fwd_op, (qkv_nc, gl_nc, gr_nc, clk_nc, lam, is_so4, False), test_utils=("test_schema", "test_faketensor")
+            _gauge_qkv_60_4_fwd_op, (qkv_nc, gl_nc, gr_nc, clk_nc, lam, is_so4, False), test_utils="ALL"
         )
         torch.library.opcheck(
             _gauge_qkv_60_4_bwd_op,
             (dq_nc, dk_nc, dv_nc, qkv_nc, gl_nc, gr_nc, clk_nc, lam, is_so4),
-            test_utils=("test_schema", "test_faketensor"),
+            test_utils="ALL",
         )
         torch.library.opcheck(
-            _gauge_out_64_fwd_op, (x_nc, gl_nc, gr_nc, is_so4), test_utils=("test_schema", "test_faketensor")
+            _gauge_out_64_fwd_op, (x_nc, gl_nc, gr_nc, is_so4), test_utils="ALL"
         )
         torch.library.opcheck(
-            _gauge_out_64_bwd_op, (dy_nc, x_nc, gl_nc, gr_nc, is_so4), test_utils=("test_schema", "test_faketensor")
+            _gauge_out_64_bwd_op, (dy_nc, x_nc, gl_nc, gr_nc, is_so4), test_utils="ALL"
         )
 
     # 2. torch.compile fwd+bwd on CPU across all 4 arms (regression test for stride mismatch)
@@ -432,6 +433,73 @@ def test_opcheck_noncontiguous_compile_grad_cast_and_fp16_guard() -> None:
         assert is_fake(out_fake)
     out_real, _, _ = m_im(x_id)
     assert not is_fake(out_real) and torch.isfinite(out_real).all()
+
+    # 6. Regression guards: OOB KV-cache zero-mutation, set_vault_mscale invalid orig_max_len, and freeze-invariant count_parameters
+    m_guard = GaugeBPETransformer124M(cfg_mini, arm="split_so4_twin_dekker_60_4").eval()
+    p_before = m_guard.count_parameters()
+    freeze_all_gauge_clock_and_decay_parameters(m_guard)
+    assert m_guard.count_parameters() == p_before, "count_parameters() drifted after freezing clock params!"
+
+    for bad_len in (0, -4, True, 1.5):
+        bad_raised = False
+        try:
+            m_guard.set_vault_mscale(True, orig_max_len=bad_len)  # type: ignore[arg-type]
+        except ValueError:
+            bad_raised = True
+        assert bad_raised, f"Expected ValueError for orig_max_len={bad_len!r}"
+
+    c_oob = m_guard.init_kv_cache(2, 12, device="cpu", dtype=torch.float32)
+    with torch.no_grad():
+        _ = m_guard.forward_with_kv_cache(x_id[:, :10], c_oob)
+    pos_s = c_oob["pos"]
+    clk_s = [c.clone() for c in c_oob["clock"]]
+    gl_s = [g.clone() for g in c_oob["gl"]]
+    gr_s = [g.clone() if g is not None else None for g in c_oob["gr"]]
+    ema_s = [e.clone() if e is not None else None for e in c_oob["ema"]]
+    for bad_pos, chunk in ((pos_s, x_id[:, :4]), (-1, x_id[:, :2])):
+        c_oob["pos"] = bad_pos
+        oob_raised = False
+        try:
+            m_guard.forward_with_kv_cache(chunk, c_oob)
+        except ValueError:
+            oob_raised = True
+        assert oob_raised, f"Expected ValueError on OOB KV cache (pos={bad_pos}, T={chunk.shape[1]})"
+        assert c_oob["pos"] == bad_pos
+        for li in range(cfg_mini.n_layers):
+            assert torch.equal(c_oob["clock"][li], clk_s[li])
+            assert torch.equal(c_oob["gl"][li], gl_s[li])
+            if gr_s[li] is not None:
+                assert torch.equal(c_oob["gr"][li], gr_s[li])
+            if ema_s[li] is not None:
+                assert torch.equal(c_oob["ema"][li], ema_s[li])
+
+    # 7. Regression guards: fp16 / mismatched-dtype KV cache zero-mutation + CPU bf16 check_bf16_kv_agreement
+    for bad_dt in (torch.float16, torch.bfloat16):
+        c_bad = m_guard.init_kv_cache(2, 12, device="cpu", dtype=bad_dt)
+        clk0 = [c.clone() for c in c_bad["clock"]]
+        gl0 = [g.clone() for g in c_bad["gl"]]
+        gr0 = [g.clone() if g is not None else None for g in c_bad["gr"]]
+        k0 = [k.clone() for k in c_bad["k"]]
+        v0 = [v.clone() for v in c_bad["v"]]
+        bad_raised = False
+        try:
+            m_guard.forward_with_kv_cache(x_id[:, :4], c_bad)
+        except ValueError:
+            bad_raised = True
+        assert bad_raised, f"Expected ValueError for fp32 uniform model with {bad_dt} KV cache"
+        assert c_bad["pos"] == 0
+        for li in range(cfg_mini.n_layers):
+            assert torch.equal(c_bad["clock"][li], clk0[li])
+            assert torch.equal(c_bad["gl"][li], gl0[li])
+            assert torch.equal(c_bad["k"][li], k0[li])
+            assert torch.equal(c_bad["v"][li], v0[li])
+            if gr0[li] is not None:
+                assert torch.equal(c_bad["gr"][li], gr0[li])
+
+    m_guard_bf16 = GaugeBPETransformer124M(cfg_mini, arm="split_so4_twin_dekker_60_4").to(dtype=torch.bfloat16).eval()
+    cpu_val = np.random.default_rng(19).integers(0, 128, size=300, dtype=np.uint16)
+    kv_u_bf16 = check_bf16_kv_agreement(m_guard_bf16, cpu_val, device="cpu")
+    assert kv_u_bf16["bf16_top1_token_agreement"] >= 0.90
 
 
 if __name__ == "__main__":

@@ -425,6 +425,39 @@ A5_MQAR_START_TOK = 130
 A5_MQAR_VOCAB = 136
 
 
+def generate_a5_mqar_warmup_batch(
+    batch_size: int,
+    n_keys: int,
+    n_queries: int,
+    rng: np.random.Generator,
+    device: str = "cpu",
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Pure K-key, Q-query MQAR over the 60 A_5 key tokens (zero state-ID labels, 64-way value targets).
+
+    Sequence: `[KEY(s_1), VAL(v_1), ..., KEY(s_K), VAL(v_K), START, KEY(q_1), ..., KEY(q_Q)]`.
+    """
+    assert 1 <= n_keys <= A5_ORDER
+    prefix_len = 2 * n_keys
+    seq_len = prefix_len + 1 + n_queries
+    xs = np.empty((batch_size, seq_len), dtype=np.int64)
+    ys = np.full((batch_size, seq_len), -100, dtype=np.int64)
+    for b in range(batch_size):
+        keys = rng.choice(A5_ORDER, size=n_keys, replace=False)
+        vals = rng.integers(0, CONTENT_VOCAB, size=n_keys)
+        for ki in range(n_keys):
+            xs[b, 2 * ki] = A5_MQAR_KEY_BASE + int(keys[ki])
+            xs[b, 2 * ki + 1] = int(vals[ki])
+        xs[b, prefix_len] = A5_MQAR_START_TOK
+        q_idx = rng.choice(n_keys, size=n_queries, replace=(n_queries > n_keys))
+        for qi, slot in enumerate(q_idx):
+            xs[b, prefix_len + 1 + qi] = A5_MQAR_KEY_BASE + int(keys[slot])
+            ys[b, prefix_len + 1 + qi] = int(vals[slot])
+    return (
+        torch.from_numpy(xs).to(device=device, dtype=torch.long),
+        torch.from_numpy(ys).to(device=device, dtype=torch.long),
+    )
+
+
 def generate_a5_mqar_joint_batch(
     batch_size: int,
     n_keys: int,
@@ -435,52 +468,43 @@ def generate_a5_mqar_joint_batch(
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Generate composite A_5 + lossless KV associative recall sequences.
 
-    Sequence: `[KEY(s_1), VAL(v_1), ..., KEY(s_K), VAL(v_K), START, KEY(s_0), move_1, ..., move_L]`
+    Sequence: `[KEY(s_1), VAL(v_1), ..., KEY(s_K), VAL(v_K), START, move_1, ..., move_L]`
     where `(s_1..s_K)` are K distinct random A_5 states bound to fresh random values `v_i in [0..63]`,
-    `s_0` is a uniformly random initial A_5 state, and the move sequence updates
-    `s_t = g(move_t) * s_{t-1}` ending at `s_final` guaranteed to belong to `{s_1..s_K}` (uniformly
-    across all K prefix slots — zero positional bias).
+    and the move sequence starts from `START` (`s_0 = A5_IDENTITY`), updates
+    `s_t = g(move_t) * s_{t-1}`, and ends at `s_final` guaranteed to belong to `{s_1..s_K}`
+    (uniformly across all K prefix slots — zero positional bias).
 
-    At `n_moves = 0, filler_len = 0`, the sequence ends at `KEY(s_0)` (pure lossless K-key MQAR over
-    all 60 A_5 keys). At `n_moves > 0`, solving the final token requires BOTH exact non-Abelian A_5
-    parallel transport from `KEY(s_0)` AND lossless K-key value retrieval from the prefix table.
-
-    Supervision (`y_seq`, `final_y`): pure 64-way value retrieval at every post-START position
-    (`KEY(s_0)` and `move_1..move_L`) whose state hits one of the K prefix keys (guaranteed hit at
-    the final position). Zero state-ID auxiliary labels!
+    Supervision (`y_seq`, `final_y`): pure 64-way value retrieval at every move position whose
+    cumulative A_5 state hits one of the K prefix keys (guaranteed hit at the final position).
+    Zero state-ID auxiliary labels!
     """
     assert 1 <= n_keys <= A5_ORDER
-    assert n_moves >= 0 and filler_len >= 0
+    assert n_moves >= 1 and filler_len >= 0
     total_steps = n_moves + filler_len
     prefix_len = 2 * n_keys
-    seq_len = prefix_len + 2 + total_steps  # prefix + START + KEY(s_0) + moves
+    seq_len = prefix_len + 1 + total_steps
     xs = np.empty((batch_size, seq_len), dtype=np.int64)
     ys = np.full((batch_size, seq_len), -100, dtype=np.int64)
     final_y = np.empty((batch_size,), dtype=np.int64)
 
     for b in range(batch_size):
-        s0 = int(rng.integers(0, A5_ORDER))
-        if total_steps > 0:
-            moves = rng.integers(1, A5_NUM_MOVES, size=n_moves) if n_moves > 0 else np.empty(0, dtype=np.int64)
-            if filler_len > 0:
-                slot_lens = _distribute_lengths(filler_len, n_moves + 1, rng)
-                toks: List[int] = [0] * int(slot_lens[0])
-                for mi in range(n_moves):
-                    toks.append(int(moves[mi]))
-                    if slot_lens[mi + 1] > 0:
-                        toks.extend([0] * int(slot_lens[mi + 1]))
-                move_arr = np.array(toks[:total_steps], dtype=np.int64)
-            else:
-                move_arr = moves
+        moves = rng.integers(1, A5_NUM_MOVES, size=n_moves)
+        if filler_len > 0:
+            slot_lens = _distribute_lengths(filler_len, n_moves + 1, rng)
+            toks: List[int] = [0] * int(slot_lens[0])
+            for mi in range(n_moves):
+                toks.append(int(moves[mi]))
+                if slot_lens[mi + 1] > 0:
+                    toks.extend([0] * int(slot_lens[mi + 1]))
+            move_arr = np.array(toks[:total_steps], dtype=np.int64)
         else:
-            move_arr = np.empty(0, dtype=np.int64)
+            move_arr = moves
 
-        states = np.empty(total_steps + 1, dtype=np.int64)
-        st = s0
-        states[0] = st
+        states = np.empty(total_steps, dtype=np.int64)
+        st = A5_IDENTITY
         for t in range(total_steps):
             st = int(A5_MUL[A5_GENS[int(move_arr[t])], st])
-            states[t + 1] = st
+            states[t] = st
         s_final = int(states[-1])
 
         # Build K distinct A_5 keys guaranteed to include s_final at a uniformly random prefix slot
@@ -495,11 +519,9 @@ def generate_a5_mqar_joint_batch(
             xs[b, 2 * ki] = A5_MQAR_KEY_BASE + int(keys[ki])
             xs[b, 2 * ki + 1] = int(vals[ki])
         xs[b, prefix_len] = A5_MQAR_START_TOK
-        xs[b, prefix_len + 1] = A5_MQAR_KEY_BASE + s0
-        if total_steps > 0:
-            xs[b, prefix_len + 2 :] = A5_MQAR_MOVE_BASE + move_arr
+        xs[b, prefix_len + 1 :] = A5_MQAR_MOVE_BASE + move_arr
 
-        for t in range(total_steps + 1):
+        for t in range(total_steps):
             s_t = int(states[t])
             if s_t in kv_map:
                 ys[b, prefix_len + 1 + t] = kv_map[s_t]

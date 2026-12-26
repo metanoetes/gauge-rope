@@ -1,9 +1,12 @@
-"""Adversarial unit, opcheck, compile, KV-cache, FP8, and parity tests for `graded_124m.py`."""
+"""Adversarial unit, opcheck, compile, KV-cache, FP8, and launch-harness parity tests for `graded_124m.py`."""
 
 from __future__ import annotations
 
 import math
+import tempfile
+from pathlib import Path
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from torch._subclasses.fake_tensor import FakeTensorMode
@@ -20,6 +23,18 @@ from gauge_rope.graded_124m import (
     fast_cayley_quat_scan,
 )
 from gauge_rope.layers import apply_rotary, quat_act_so3, quat_cayley2, quat_mul, sequential_quat_reference
+from modal_gauge_124m import (
+    ALL_VALID_124M_ARMS,
+    GAUGE_CLOCK_PARAM_SUBSTRINGS,
+    _build_standard_rope_124m,
+    build_124m_model,
+    check_bf16_kv_agreement,
+    freeze_all_gauge_clock_and_decay_parameters,
+    load_saved_gauge_checkpoint,
+    run_frozen_clock_probe_and_long_kv_eval,
+    serialize_gauge_state_dict,
+    summarize_12layer_nonabelian_diagnostics,
+)
 
 
 def test_cayley_scan_exactness_and_coherent_radial_backward() -> None:
@@ -180,37 +195,134 @@ def test_custom_ops_opcheck_all() -> None:
 
 
 def test_kv_cache_prefill_chunked_and_decode_parity() -> None:
-    """Verify exact equivalence between full forward, prefill+T=1 decode, chunked prefill, and cache reuse."""
+    """Verify exact equivalence across full forward, prefill+T=1 decode, chunked prefill, NaN-poisoned slots, OOB zero-mutation, and vault_mscale."""
     torch.manual_seed(101)
     cfg = GradedGauge124MConfig(vocab_size=256, d_model=256, n_heads=4, n_vault=1, n_abelian=2, n_na_blocks=5, n_layers=3, base_d_ff=512)
     for arm in VALID_124M_GRADED_ARMS:
         model = GradedGaugeBPETransformer124M(cfg, arm=arm).eval()
         idx = torch.randint(0, 256, (2, 18))
+        targets = torch.randint(0, 256, (2, 18))
         with torch.no_grad():
-            ref_logits, _ = model(idx)
+            ref_logits, ref_loss, _ = model(idx, targets=targets)
+            assert ref_loss is not None
+            expected_loss = F.cross_entropy(ref_logits.reshape(-1, 256), targets.reshape(-1))
+            assert abs(float(ref_loss.item()) - float(expected_loss.item())) < 1e-6
 
-            # Prefill 10 + decode 8 x (T=1)
-            cache = model.allocate_kv_cache(2, 32, idx.device, torch.float32)
-            out_pre = model.forward_with_kv_cache(idx[:, :10], cache, start_pos=0)
+            last_logits, none_loss, _ = model(idx, last_only=True)
+            assert none_loss is None
+            assert (last_logits - ref_logits[:, -1:, :]).abs().max().item() < 1e-6
+
+            # Prefill 10 + decode 8 x (T=1) with NaN-poisoned unwritten KV slots
+            cache = model.init_kv_cache(2, 20, idx.device, torch.float32)
+            for li in range(cfg.n_layers):
+                cache["k"][li].fill_(float("nan"))
+                cache["v"][li].fill_(float("nan"))
+            out_pre = model.forward_with_kv_cache(idx[:, :10], cache, return_all_logits=True)
             outs = [out_pre]
             for t in range(10, 18):
-                outs.append(model.forward_with_kv_cache(idx[:, t : t + 1], cache, start_pos=t))
+                outs.append(model.forward_with_kv_cache(idx[:, t : t + 1], cache, return_all_logits=False))
             dec_logits = torch.cat(outs, dim=1)
+            assert torch.isfinite(dec_logits).all(), f"NaN leaked from unwritten KV slots for {arm}"
             assert (ref_logits - dec_logits).abs().max().item() < 2e-4, f"T=1 decode drift for {arm}"
+            assert cache["pos"] == 18
 
-            # Multi-chunk prefill (6 + 6 + 6) reusing the SAME cache starting at start_pos=0
+            # Out-of-bounds write (pos=18 + T=4 > cap=20) must raise ValueError with ZERO cache mutation!
+            pos_snap = cache["pos"]
+            clk_snap = [c.clone() for c in cache["clock"]]
+            gl_snap = [g.clone() for g in cache["gl"]]
+            ema_snap = [e.clone() if e is not None else None for e in cache["ema"]]
+            oob_raised = False
+            try:
+                model.forward_with_kv_cache(idx[:, :4], cache, return_all_logits=True)
+            except ValueError:
+                oob_raised = True
+            assert oob_raised, f"Expected ValueError on OOB KV cache access for {arm}"
+            assert cache["pos"] == pos_snap
+            for li in range(cfg.n_layers):
+                assert torch.equal(cache["clock"][li], clk_snap[li])
+                assert torch.equal(cache["gl"][li], gl_snap[li])
+                if ema_snap[li] is not None:
+                    assert torch.equal(cache["ema"][li], ema_snap[li])
+
+            # Multi-chunk prefill (6 + 6 + 6) reusing the SAME cache after resetting pos=0
+            cache["pos"] = 0
             chunks = [
-                model.forward_with_kv_cache(idx[:, 0:6], cache, start_pos=0),
-                model.forward_with_kv_cache(idx[:, 6:12], cache, start_pos=6),
-                model.forward_with_kv_cache(idx[:, 12:18], cache, start_pos=12),
+                model.forward_with_kv_cache(idx[:, 0:6], cache, return_all_logits=True),
+                model.forward_with_kv_cache(idx[:, 6:12], cache, return_all_logits=True),
+                model.forward_with_kv_cache(idx[:, 12:18], cache, return_all_logits=True),
             ]
             chk_logits = torch.cat(chunks, dim=1)
             assert (ref_logits - chk_logits).abs().max().item() < 2e-4, f"Chunked prefill drift for {arm}"
 
+            # vault_mscale=True across orig_max_len boundary (orig_max_len=8, T=18)
+            model.set_vault_mscale(True, orig_max_len=8)
+            ref_vm, _, _ = model(idx)
+            c_vm = model.init_kv_cache(2, 20, idx.device, torch.float32)
+            p_vm = model.forward_with_kv_cache(idx[:, :10], c_vm, return_all_logits=True)
+            dec_vm = torch.cat(
+                [p_vm] + [model.forward_with_kv_cache(idx[:, t : t + 1], c_vm, return_all_logits=False) for t in range(10, 18)],
+                dim=1,
+            )
+            assert (ref_vm - dec_vm).abs().max().item() < 2e-4, f"vault_mscale T=1 decode drift for {arm}"
+            c_vm2 = model.init_kv_cache(2, 20, idx.device, torch.float32)
+            chk_vm = torch.cat(
+                [
+                    model.forward_with_kv_cache(idx[:, 0:6], c_vm2, return_all_logits=True),
+                    model.forward_with_kv_cache(idx[:, 6:12], c_vm2, return_all_logits=True),
+                    model.forward_with_kv_cache(idx[:, 12:18], c_vm2, return_all_logits=True),
+                ],
+                dim=1,
+            )
+            assert (ref_vm - chk_vm).abs().max().item() < 2e-4, f"vault_mscale chunked drift for {arm}"
+            model.set_vault_mscale(False, orig_max_len=1024)
+
+            # set_vault_mscale must reject invalid orig_max_len (<=0, bool, float)
+            for bad_len in (0, -8, True, 2.5):
+                bad_raised = False
+                try:
+                    model.set_vault_mscale(True, orig_max_len=bad_len)  # type: ignore[arg-type]
+                except ValueError:
+                    bad_raised = True
+                assert bad_raised, f"Expected ValueError for orig_max_len={bad_len!r}"
+
+    # Direct custom-op validation: n_na_blocks outside [1, 8] must raise ValueError
+    inv_f = 1.0 / (10000.0 ** (torch.arange(0, 64, 2, dtype=torch.float32) / 64.0))
+    for bad_nb in (0, 9):
+        bad_qkv_raised = False
+        try:
+            _graded_qkv_60_4_fwd_op(
+                torch.randn(1, 4, 4, 184),
+                torch.randn(1, 1, max(1, bad_nb), 4, 4),
+                torch.zeros(1, 4, 4),
+                torch.zeros(4),
+                inv_f,
+                1,
+                2,
+                bad_nb,
+                False,
+            )
+        except ValueError:
+            bad_qkv_raised = True
+        assert bad_qkv_raised, f"Expected ValueError for _graded_qkv_60_4_fwd_op n_na_blocks={bad_nb}"
+        bad_out_raised = False
+        try:
+            _graded_out_64_fwd_op(
+                torch.randn(1, 4, 4, 64),
+                torch.randn(1, 1, max(1, bad_nb), 4, 4),
+                torch.zeros(1, 4, 4),
+                inv_f,
+                1,
+                2,
+                bad_nb,
+            )
+        except ValueError:
+            bad_out_raised = True
+        assert bad_out_raised, f"Expected ValueError for _graded_out_64_fwd_op n_na_blocks={bad_nb}"
+
 
 def test_124m_param_parity_fp32_apply_fp16_guard_and_modes() -> None:
-    """Verify <0.02% param parity vs Paper 1 (123.59M), fp32 _apply preservation, fp16 guard, and inference/fake mode safety."""
-    p_paper1_rope = 123_587_904
+    """Verify <0.03% param parity vs Paper 1 (123,587,328), fp32 _apply preservation, fp16/dtype guards, and inference/fake mode safety."""
+    p_paper1_rope = 123_587_328
     cfg_124 = GradedGauge124MConfig()
     for arm in VALID_124M_GRADED_ARMS:
         with torch.device("meta"):
@@ -220,11 +332,15 @@ def test_124m_param_parity_fp32_apply_fp16_guard_and_modes() -> None:
         rel = (p_paper1_rope - p_cnt) / p_paper1_rope
         assert rel < 0.0005, f"{arm} param gap too wide: {p_cnt} ({rel:.4%})"
 
+    with torch.device("meta"):
+        m_rope = _build_standard_rope_124m()
+    assert sum(p.numel() for p in m_rope.parameters()) == p_paper1_rope
+
     # _apply fp32 preservation (data AND grad) + AdamW step + fp16 guard + inference_mode / FakeTensorMode
     cfg_sm = GradedGauge124MConfig(vocab_size=128, d_model=256, n_heads=4, n_vault=1, n_abelian=2, n_na_blocks=5, n_layers=3, base_d_ff=512)
     m = GradedGaugeBPETransformer124M(cfg_sm, arm="split_graded_so2_so3_dekker_60_4")
     idx = torch.randint(0, 128, (2, 16))
-    logits, _ = m(idx)
+    logits, _, _ = m(idx)
     logits.pow(2).mean().backward()
 
     # Cast model to bf16 AFTER backward -> fp32 freq/clock params & grads MUST remain fp32
@@ -236,10 +352,16 @@ def test_124m_param_parity_fp32_apply_fp16_guard_and_modes() -> None:
         if blk.attn.gamma_logit is not None:
             assert blk.attn.gamma_logit.dtype == torch.float32
             assert blk.attn.gamma_logit.grad.dtype == torch.float32
+        if blk.attn.eps_ab_logit is not None:
+            assert blk.attn.eps_ab_logit.dtype == torch.float32
+            assert blk.attn.eps_ab_logit.grad.dtype == torch.float32
+        if blk.attn.eps_na_logit is not None:
+            assert blk.attn.eps_na_logit.dtype == torch.float32
+            assert blk.attn.eps_na_logit.grad.dtype == torch.float32
     opt = torch.optim.AdamW(m.parameters(), lr=1e-3)
     opt.step()
 
-    # fp16 guard must reject fp16 inputs even under autocast
+    # fp16 guard must reject fp16 inputs even under autocast (both forward & forward_with_kv_cache)
     try:
         m.float()
         with torch.autocast(device_type="cpu", dtype=torch.float16):
@@ -248,6 +370,38 @@ def test_124m_param_parity_fp32_apply_fp16_guard_and_modes() -> None:
     except ValueError:
         pass
 
+    c_fp16 = m.init_kv_cache(2, 16, device="cpu", dtype=torch.float16)
+    try:
+        with torch.autocast(device_type="cpu", dtype=torch.float16):
+            m.forward_with_kv_cache(idx[:, :4], c_fp16)
+        assert False, "Expected ValueError under float16 autocast in forward_with_kv_cache"
+    except ValueError:
+        pass
+    assert c_fp16["pos"] == 0, "fp16 guard mutated cache pos!"
+
+    # fp16 or mismatched-dtype KV cache must raise ValueError with ZERO mutation to cache/recurrent state
+    for bad_dt in (torch.float16, torch.bfloat16):
+        c_bad = m.init_kv_cache(2, 16, device="cpu", dtype=bad_dt)
+        clk0 = [c.clone() for c in c_bad["clock"]]
+        gl0 = [g.clone() for g in c_bad["gl"]]
+        ema0 = [e.clone() if e is not None else None for e in c_bad["ema"]]
+        k0 = [k.clone() for k in c_bad["k"]]
+        v0 = [v.clone() for v in c_bad["v"]]
+        bad_raised = False
+        try:
+            m.forward_with_kv_cache(idx[:, :4], c_bad)
+        except ValueError:
+            bad_raised = True
+        assert bad_raised, f"Expected ValueError for fp32 model with {bad_dt} KV cache"
+        assert c_bad["pos"] == 0
+        for li in range(cfg_sm.n_layers):
+            assert torch.equal(c_bad["clock"][li], clk0[li])
+            assert torch.equal(c_bad["gl"][li], gl0[li])
+            assert torch.equal(c_bad["k"][li], k0[li])
+            assert torch.equal(c_bad["v"][li], v0[li])
+            if ema0[li] is not None:
+                assert torch.equal(c_bad["ema"][li], ema0[li])
+
     # inference_mode + FakeTensorMode must not poison subsequent training backward
     m.float()
     with torch.inference_mode():
@@ -255,9 +409,102 @@ def test_124m_param_parity_fp32_apply_fp16_guard_and_modes() -> None:
     with FakeTensorMode(allow_non_fake_inputs=True):
         _ = m(torch.empty_like(idx))
     m.zero_grad()
-    out, _ = m(idx)
+    out, _, _ = m(idx)
     out.pow(2).mean().backward()
     assert m.blocks[0].attn.axis_proj.weight.grad is not None
+
+
+def test_modal_harness_integration_ckpt_freeze_probe_and_diagnostics() -> None:
+    """Verify modal_gauge_124m factory, bitwise fp32 ckpt roundtrip, 100% clock freeze, probe zero-drift, and diagnostics."""
+    torch.manual_seed(2026)
+    cfg_sm = GradedGauge124MConfig(vocab_size=256, d_model=256, n_heads=4, n_vault=1, n_abelian=2, n_na_blocks=5, n_layers=3, base_d_ff=512)
+
+    # 1. Factory covers all 6 canonical 124M arms
+    for arm in ALL_VALID_124M_ARMS:
+        with torch.device("meta"):
+            m_meta = build_124m_model(arm)
+        assert m_meta.arm == arm and m_meta.count_parameters() <= 123_587_328
+
+    for arm in VALID_124M_GRADED_ARMS:
+        m_fp32 = build_124m_model(arm, cfg_sm).eval()
+        with torch.no_grad():
+            for blk in m_fp32.blocks:
+                for pname in ("gamma_logit", "alpha", "eps_ab_logit", "eps_na_logit", "spiral_eta"):
+                    p = getattr(blk.attn, pname, None)
+                    if p is not None:
+                        p.add_(1.234567e-4)
+
+        orig_fp32 = []
+        for blk in m_fp32.blocks:
+            d_blk = {"inv_freq": blk.attn.inv_freq.detach().clone()}
+            for pname in ("gamma_logit", "alpha", "eps_ab_logit", "eps_na_logit", "spiral_eta"):
+                p = getattr(blk.attn, pname, None)
+                if p is not None:
+                    d_blk[pname] = p.detach().clone()
+            orig_fp32.append(d_blk)
+
+        # 2. Lossless fp32 checkpoint save/reload in bf16 + CPU check_bf16_kv_agreement on bf16 & fp32 models
+        with tempfile.TemporaryDirectory() as td:
+            ck = Path(td) / f"{arm}.pt"
+            torch.save({"arm": arm, "cfg": cfg_sm.__dict__, "state_dict": serialize_gauge_state_dict(m_fp32)}, ck)
+            m_bf16 = load_saved_gauge_checkpoint(ck, device="cpu", dtype=torch.bfloat16)
+
+        assert isinstance(m_bf16, GradedGaugeBPETransformer124M)
+        assert m_bf16.blocks[0].attn.qkv_compact.weight.dtype == torch.bfloat16
+        cpu_val = np.random.default_rng(11).integers(0, 200, size=300, dtype=np.uint16)
+        kv_bf16 = check_bf16_kv_agreement(m_bf16, cpu_val, device="cpu")
+        kv_fp32 = check_bf16_kv_agreement(m_fp32, cpu_val, device="cpu")
+        assert kv_bf16["bf16_top1_token_agreement"] >= 0.90 and kv_fp32["bf16_top1_token_agreement"] >= 0.99
+        for li, blk in enumerate(m_bf16.blocks):
+            for pname, orig_t in orig_fp32[li].items():
+                got = getattr(blk.attn, pname)
+                assert got.dtype == torch.float32, f"{arm} L{li}.{pname} downcast to {got.dtype}"
+                assert float((got - orig_t).abs().max().item()) == 0.0, f"{arm} L{li}.{pname} drifted on ckpt reload"
+
+        # 3. Freeze check: EVERY non-QKV/O parameter inside blk.attn MUST be frozen!
+        info = freeze_all_gauge_clock_and_decay_parameters(m_bf16)
+        assert info["frozen_clock_gauge_params"] > 0
+        for li, blk in enumerate(m_bf16.blocks):
+            for n, p in blk.attn.named_parameters():
+                if n in ("qkv_compact.weight", "o_proj.weight"):
+                    assert p.requires_grad, f"{arm} L{li}.attn.{n} should stay trainable"
+                else:
+                    assert not p.requires_grad, f"{arm} L{li}.attn.{n} leaked past GAUGE_CLOCK_PARAM_SUBSTRINGS={GAUGE_CLOCK_PARAM_SUBSTRINGS}!"
+
+    # 4. End-to-end mini frozen-clock probe + diagnostics on split_graded_so2_so3_dekker_60_4
+    m_probe_src = build_124m_model("split_graded_so2_so3_dekker_60_4", cfg_sm).eval()
+    rng = np.random.default_rng(7)
+    fake_toks = rng.integers(0, 200, size=1024 * 8 + 32, dtype=np.uint16)
+    rows = summarize_12layer_nonabelian_diagnostics(m_probe_src, fake_toks, boundary_tokens=[1, 2, 3], device="cpu")
+    assert len(rows) == cfg_sm.n_layers
+    for r in rows:
+        assert 0.0 <= r["mean_g_at_boundary"] <= 1.0
+        assert 0.0 <= r["mean_g_inside_span"] <= 1.0
+        assert "mean_g_na_spin" in r and 0.0 <= r["mean_g_na_spin"] <= 1.0
+        assert math.isfinite(r["jk_to_i_ratio"]) and math.isfinite(r["slow_jk_to_i_ratio"])
+
+    cues = {
+        "keys": list(range(200, 216)),
+        "vals": list(range(216, 232)),
+        "prefix": [232],
+        "assign": [233],
+        "query": [234],
+        "boundary_tokens": [1, 2, 3],
+    }
+    _, kv_res = run_frozen_clock_probe_and_long_kv_eval(
+        unprobed_model=m_probe_src,
+        train_tokens=fake_toks,
+        val_tokens=fake_toks,
+        cue_bundle=cues,
+        probe_steps=2,
+        seq_len=128,
+        micro_batch_size=4,
+        eval_seq_lengths=(128,),
+        n_eval_kv=4,
+        device="cpu",
+    )
+    assert kv_res["frozen_clock_gauge_params"] > 0
+    assert "T128_prose_overwritten_acc" in kv_res and "T128_boilerplate_untouched_acc" in kv_res
 
 
 def test_torch_compile_fullgraph_and_fp8_kv_sanity() -> None:
@@ -266,10 +513,12 @@ def test_torch_compile_fullgraph_and_fp8_kv_sanity() -> None:
     cfg_sm = GradedGauge124MConfig(vocab_size=128, d_model=256, n_heads=4, n_vault=1, n_abelian=2, n_na_blocks=5, n_layers=3, base_d_ff=512)
     m = GradedGaugeBPETransformer124M(cfg_sm, arm="split_graded_so2_so3_dekker_60_4")
     idx = torch.randint(0, 128, (2, 24))
+    tgt = torch.randint(0, 128, (2, 24))
 
-    compiled = torch.compile(m, fullgraph=True)
-    out, _ = compiled(idx)
-    out.pow(2).mean().backward()
+    compiled = torch.compile(m, fullgraph=True, dynamic=True)
+    _, loss, _ = compiled(idx, targets=tgt)
+    assert loss is not None and torch.isfinite(loss)
+    loss.backward()
     assert m.blocks[0].attn.axis_proj.weight.grad is not None
 
     # FP8 E4M3 quantization sanity on non-Abelian SO(3) rotated keys/values vs unit norm preservation
@@ -284,7 +533,6 @@ def test_torch_compile_fullgraph_and_fp8_kv_sanity() -> None:
             q, k, v = _graded_qkv_60_4_fwd_op(
                 qkv, gl, clk, attn.get_lambdas_full(), attn.inv_freq, attn.n_vault, attn.n_abelian, attn.n_na_blocks, False
             )
-            # Quantize content K/V (ch 0..59 K, 0..63 V) to FP8 E4M3 per-head scale
             k_fp8 = k.to(torch.float8_e4m3fn).float()
             v_fp8 = v.to(torch.float8_e4m3fn).float()
             out_fp32 = F.scaled_dot_product_attention(q, k, v, is_causal=True)
@@ -299,5 +547,6 @@ if __name__ == "__main__":
     test_custom_ops_opcheck_all()
     test_kv_cache_prefill_chunked_and_decode_parity()
     test_124m_param_parity_fp32_apply_fp16_guard_and_modes()
+    test_modal_harness_integration_ckpt_freeze_probe_and_diagnostics()
     test_torch_compile_fullgraph_and_fp8_kv_sanity()
     print("ALL GRADED-124M TESTS PASSED!")

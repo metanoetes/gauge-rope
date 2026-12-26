@@ -30,6 +30,7 @@ from gauge_rope import (
     GaugeCausalTransformer,
     generate_a5_batch,
     generate_a5_mqar_joint_batch,
+    generate_a5_mqar_warmup_batch,
     generate_dyck2_batch,
     generate_pole_overwrite_batch,
     generate_semantic_offset_batch,
@@ -221,10 +222,24 @@ def evaluate_a5_mqar_joint(model: GaugeCausalTransformer, device: str, n_eval: i
     results: Dict[str, Any] = {}
     bs = 128
 
+    # Sanity check: pure lossless MQAR (L=0) over K=8 and K=16 keys
+    for tag, nk in (("id_K8_L0_mqar", 8), ("ood_K16_L0_mqar", 16)):
+        corr, tot = 0, 0
+        cur_bs = min(bs, max(1, n_eval))
+        n_batches = max(1, (n_eval + cur_bs - 1) // cur_bs)
+        for _ in range(n_batches):
+            x, y_seq = generate_a5_mqar_warmup_batch(cur_bs, n_keys=nk, n_queries=nk, rng=eval_rng, device=device)
+            logits, _ = model(x, return_all_positions=True)
+            mask = y_seq != -100
+            corr += int((logits.argmax(dim=-1)[mask] == y_seq[mask]).sum().item())
+            tot += int(mask.sum().item())
+        results[tag] = round(corr / max(1, tot), 4)
+
+    # Composite A_5 + lossless KV recall across ID and OOD horizons
     specs = [
-        ("id_K16_L0_mqar", 16, 0, 0),
-        ("id_K16_L16", 16, 16, 0),
-        ("ood_K16_L48", 16, 48, 0),
+        ("id_K12_L16", 12, 16, 0),
+        ("ood_K12_L48", 12, 48, 0),
+        ("ood_K12_L96", 12, 96, 0),
         ("ood_K16_L96", 16, 96, 0),
         ("ood_K16_L144", 16, 144, 0),
         ("ood_K24_L96", 24, 96, 0),
@@ -345,21 +360,31 @@ def train_and_eval_job(job: Tuple[Any, ...]) -> Dict[str, Any]:
 
         elif task == "a5_mqar_joint":
             # Pure 64-way value retrieval supervision (zero state-ID labels!)
-            # Stage 1 (0..30%): pure L=0 MQAR across all 60 A_5 keys so every arm groks the KV table
-            # Stage 2 (30..55%): short chains (0..4 moves) to learn non-Abelian transport through the table
-            # Stage 3 (55..100%): full ID chains (0..20 moves) with periodic NOOP filler
-            if step <= int(0.30 * steps):
-                n_moves = 0
-                flen = 0
-            elif step <= int(0.55 * steps):
-                n_moves = int(rng.integers(0, 5))
-                flen = 0
+            # Stage 1 (0..15%): multi-query K=8..12 MQAR warm-up so every arm groks the 60-key KV table to ~1.00
+            # Stage 2 (15..35%): short A_5 chains (1..8 moves, K=12) + 20% MQAR refresh
+            # Stage 3 (35..100%): full ID chains (4..24 moves, K=12..16, periodic NOOP filler) + 15% MQAR refresh
+            if step <= int(0.15 * steps):
+                nk = 8 if step <= int(0.11 * steps) else 12
+                x, y_seq = generate_a5_mqar_warmup_batch(batch_size, n_keys=nk, n_queries=nk, rng=rng, device=device)
+            elif step <= int(0.35 * steps):
+                if step % 5 == 0:
+                    x, y_seq = generate_a5_mqar_warmup_batch(batch_size, n_keys=12, n_queries=12, rng=rng, device=device)
+                else:
+                    n_moves = int(rng.integers(1, 9))
+                    x, y_seq, _ = generate_a5_mqar_joint_batch(
+                        batch_size, n_keys=12, n_moves=n_moves, rng=rng, filler_len=0, device=device
+                    )
             else:
-                n_moves = 0 if (step % 8 == 0) else int(rng.integers(1, 21))
-                flen = int(rng.integers(0, 13)) if (n_moves > 0 and step % 4 == 0) else 0
-            x, y_seq, _ = generate_a5_mqar_joint_batch(
-                batch_size, n_keys=16, n_moves=n_moves, rng=rng, filler_len=flen, device=device
-            )
+                if step % 7 == 0:
+                    nk = int(rng.choice([8, 12, 16]))
+                    x, y_seq = generate_a5_mqar_warmup_batch(batch_size, n_keys=nk, n_queries=nk, rng=rng, device=device)
+                else:
+                    nk = int(rng.choice([12, 16]))
+                    n_moves = int(rng.integers(4, 25))
+                    flen = int(rng.integers(0, 13)) if (step % 4 == 0) else 0
+                    x, y_seq, _ = generate_a5_mqar_joint_batch(
+                        batch_size, n_keys=nk, n_moves=n_moves, rng=rng, filler_len=flen, device=device
+                    )
             logits, _ = model(x, return_all_positions=True)
             loss = F.cross_entropy(
                 logits.reshape(-1, n_classes), y_seq.reshape(-1), ignore_index=-100
