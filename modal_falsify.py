@@ -37,7 +37,7 @@ image = (
 )
 
 
-@app.function(image=image, gpu="T4", timeout=900)
+@app.function(image=image, gpu="T4", timeout=1200)
 def run_job_gpu(job: Tuple[Any, ...]) -> Dict[str, Any]:
     import sys
 
@@ -47,7 +47,7 @@ def run_job_gpu(job: Tuple[Any, ...]) -> Dict[str, Any]:
     return rf.train_and_eval_job(job)
 
 
-@app.function(image=image, cpu=2.0, timeout=900)
+@app.function(image=image, cpu=2.0, timeout=1200)
 def run_job_cpu(job: Tuple[Any, ...]) -> Dict[str, Any]:
     import sys
 

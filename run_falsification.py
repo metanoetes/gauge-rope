@@ -25,6 +25,8 @@ from gauge_rope import (
     A5_ORDER,
     CONTENT_VOCAB,
     DYCK2_CLASSES,
+    S4_MQAR_VOCAB,
+    S5_ORDER,
     TOTAL_VOCAB,
     CausalGaugeAttentionArm,
     GaugeCausalTransformer,
@@ -33,11 +35,22 @@ from gauge_rope import (
     generate_a5_mqar_warmup_batch,
     generate_dyck2_batch,
     generate_pole_overwrite_batch,
+    generate_s4_mqar_joint_batch,
+    generate_s4_mqar_warmup_batch,
+    generate_s5_batch,
     generate_semantic_offset_batch,
 )
 
 ALL_ARMS = list(CausalGaugeAttentionArm.VALID_ARMS)
-ALL_TASKS = ["a5_compose", "dyck2_stack", "pole_overwrite", "semantic_offset", "a5_mqar_joint"]
+ALL_TASKS = [
+    "a5_compose",
+    "dyck2_stack",
+    "pole_overwrite",
+    "semantic_offset",
+    "a5_mqar_joint",
+    "s4_swap_mqar",
+    "s5_swap",
+]
 
 
 def set_seed(seed: int) -> np.random.Generator:
@@ -58,6 +71,10 @@ def _task_spec(task: str) -> Tuple[int, int, int]:
         return CONTENT_VOCAB, 4, TOTAL_VOCAB
     if task == "a5_mqar_joint":
         return CONTENT_VOCAB, 4, A5_MQAR_VOCAB
+    if task == "s4_swap_mqar":
+        return CONTENT_VOCAB, 4, S4_MQAR_VOCAB
+    if task == "s5_swap":
+        return S5_ORDER, 4, TOTAL_VOCAB
     raise ValueError(f"Unknown task {task!r}")
 
 
@@ -222,8 +239,15 @@ def evaluate_a5_mqar_joint(model: GaugeCausalTransformer, device: str, n_eval: i
     results: Dict[str, Any] = {}
     bs = 128
 
-    # Sanity check: pure lossless MQAR (L=0) over K=8 and K=16 keys
-    for tag, nk in (("id_K8_L0_mqar", 8), ("ood_K16_L0_mqar", 16)):
+    # Pure lossless MQAR (L=0) capacity cliff across K = 8..60 keys
+    for tag, nk in (
+        ("id_K8_L0_mqar", 8),
+        ("ood_K16_L0_mqar", 16),
+        ("ood_K24_L0_mqar", 24),
+        ("ood_K32_L0_mqar", 32),
+        ("ood_K48_L0_mqar", 48),
+        ("ood_K60_L0_mqar", 60),
+    ):
         corr, tot = 0, 0
         cur_bs = min(bs, max(1, n_eval))
         n_batches = max(1, (n_eval + cur_bs - 1) // cur_bs)
@@ -235,14 +259,16 @@ def evaluate_a5_mqar_joint(model: GaugeCausalTransformer, device: str, n_eval: i
             tot += int(mask.sum().item())
         results[tag] = round(corr / max(1, tot), 4)
 
-    # Composite A_5 + lossless KV recall across ID and OOD horizons
+    # Composite A_5 + lossless KV recall across ID, OOD horizons, and high-K capacity cliff
     specs = [
         ("id_K12_L16", 12, 16, 0),
         ("ood_K12_L48", 12, 48, 0),
         ("ood_K12_L96", 12, 96, 0),
         ("ood_K16_L96", 16, 96, 0),
-        ("ood_K16_L144", 16, 144, 0),
         ("ood_K24_L96", 24, 96, 0),
+        ("ood_K48_L96", 48, 96, 0),
+        ("ood_K60_L96", 60, 96, 0),
+        ("ood_K16_L144", 16, 144, 0),
         ("ood_K16_L48_fill64", 16, 48, 64),
     ]
     for name, n_keys, n_moves, flen in specs:
@@ -262,6 +288,95 @@ def evaluate_a5_mqar_joint(model: GaugeCausalTransformer, device: str, n_eval: i
 
     diag_rng = np.random.default_rng(7777)
     x_d, _, _ = generate_a5_mqar_joint_batch(16, n_keys=16, n_moves=48, rng=diag_rng, filler_len=0, device=device)
+    _, diags = model(x_d, return_diagnostics=True)
+    if diags and "jk_nonabelian_mag" in diags[0]:
+        results["L0_i_mag"] = round(float(diags[0]["i_axis_mag"].item()), 4)
+        results["L0_jk_nonabelian_mag"] = round(float(diags[0]["jk_nonabelian_mag"].item()), 4)
+    return results
+
+
+@torch.no_grad()
+def evaluate_s4_swap_mqar(model: GaugeCausalTransformer, device: str, n_eval: int = 1024) -> Dict[str, Any]:
+    model.eval()
+    eval_rng = np.random.default_rng(9999)
+    results: Dict[str, Any] = {}
+    bs = 128
+
+    for tag, nk in (("id_K8_L0_mqar", 8), ("ood_K16_L0_mqar", 16), ("ood_K24_L0_mqar", 24)):
+        corr, tot = 0, 0
+        cur_bs = min(bs, max(1, n_eval))
+        n_batches = max(1, (n_eval + cur_bs - 1) // cur_bs)
+        for _ in range(n_batches):
+            x, y_seq = generate_s4_mqar_warmup_batch(cur_bs, n_keys=nk, n_queries=nk, rng=eval_rng, device=device)
+            logits, _ = model(x, return_all_positions=True)
+            mask = y_seq != -100
+            corr += int((logits.argmax(dim=-1)[mask] == y_seq[mask]).sum().item())
+            tot += int(mask.sum().item())
+        results[tag] = round(corr / max(1, tot), 4)
+
+    specs = [
+        ("id_K12_L16", 12, 16, 0),
+        ("ood_K12_L48", 12, 48, 0),
+        ("ood_K12_L96", 12, 96, 0),
+        ("ood_K16_L96", 16, 96, 0),
+        ("ood_K20_L96", 20, 96, 0),
+        ("ood_K24_L96", 24, 96, 0),
+        ("ood_K16_L144", 16, 144, 0),
+        ("ood_K16_L48_fill64", 16, 48, 64),
+    ]
+    for name, n_keys, n_moves, flen in specs:
+        correct_final = 0
+        total = 0
+        cur_bs = min(bs, max(1, n_eval))
+        n_batches = max(1, (n_eval + cur_bs - 1) // cur_bs)
+        for _ in range(n_batches):
+            x, _, final_y = generate_s4_mqar_joint_batch(
+                cur_bs, n_keys=n_keys, n_moves=n_moves, rng=eval_rng, filler_len=flen, device=device
+            )
+            logits, _ = model(x)
+            preds = logits.argmax(dim=-1)
+            correct_final += int((preds == final_y).sum().item())
+            total += cur_bs
+        results[name] = round(correct_final / total, 4)
+
+    diag_rng = np.random.default_rng(7777)
+    x_d, _, _ = generate_s4_mqar_joint_batch(16, n_keys=16, n_moves=48, rng=diag_rng, filler_len=0, device=device)
+    _, diags = model(x_d, return_diagnostics=True)
+    if diags and "jk_nonabelian_mag" in diags[0]:
+        results["L0_i_mag"] = round(float(diags[0]["i_axis_mag"].item()), 4)
+        results["L0_jk_nonabelian_mag"] = round(float(diags[0]["jk_nonabelian_mag"].item()), 4)
+    return results
+
+
+@torch.no_grad()
+def evaluate_s5_swap(model: GaugeCausalTransformer, device: str, n_eval: int = 1024) -> Dict[str, Any]:
+    model.eval()
+    eval_rng = np.random.default_rng(9999)
+    results: Dict[str, Any] = {}
+    bs = 128
+
+    specs = [
+        ("id_L16", 16, 0),
+        ("ood_L48", 48, 0),
+        ("ood_L96", 96, 0),
+        ("ood_L192", 192, 0),
+        ("ood_L48_fill96", 48, 96),
+    ]
+    for name, n_moves, flen in specs:
+        correct_final = 0
+        total = 0
+        cur_bs = min(bs, max(1, n_eval))
+        n_batches = max(1, (n_eval + cur_bs - 1) // cur_bs)
+        for _ in range(n_batches):
+            x, y = generate_s5_batch(cur_bs, n_moves=n_moves, rng=eval_rng, filler_len=flen, device=device)
+            logits, _ = model(x)
+            preds = logits.argmax(dim=-1)
+            correct_final += int((preds == y[:, -1]).sum().item())
+            total += cur_bs
+        results[name] = round(correct_final / total, 4)
+
+    diag_rng = np.random.default_rng(7777)
+    x_d, _ = generate_s5_batch(16, n_moves=48, rng=diag_rng, filler_len=0, device=device)
     _, diags = model(x_d, return_diagnostics=True)
     if diags and "jk_nonabelian_mag" in diags[0]:
         results["L0_i_mag"] = round(float(diags[0]["i_axis_mag"].item()), 4)
@@ -389,6 +504,43 @@ def train_and_eval_job(job: Tuple[Any, ...]) -> Dict[str, Any]:
             loss = F.cross_entropy(
                 logits.reshape(-1, n_classes), y_seq.reshape(-1), ignore_index=-100
             )
+
+        elif task == "s4_swap_mqar":
+            # Exact mirror of a5_mqar_joint over octahedral group S_4 (24 states, pure 2-register swaps, K in {8,12,16})
+            if step <= int(0.15 * steps):
+                nk = 8 if step <= int(0.11 * steps) else 12
+                x, y_seq = generate_s4_mqar_warmup_batch(batch_size, n_keys=nk, n_queries=nk, rng=rng, device=device)
+            elif step <= int(0.35 * steps):
+                if step % 5 == 0:
+                    x, y_seq = generate_s4_mqar_warmup_batch(batch_size, n_keys=12, n_queries=12, rng=rng, device=device)
+                else:
+                    n_moves = int(rng.integers(1, 9))
+                    x, y_seq, _ = generate_s4_mqar_joint_batch(
+                        batch_size, n_keys=12, n_moves=n_moves, rng=rng, filler_len=0, device=device
+                    )
+            else:
+                if step % 7 == 0:
+                    nk = int(rng.choice([8, 12, 16]))
+                    x, y_seq = generate_s4_mqar_warmup_batch(batch_size, n_keys=nk, n_queries=nk, rng=rng, device=device)
+                else:
+                    nk = int(rng.choice([8, 12, 16]))
+                    n_moves = int(rng.integers(4, 25))
+                    flen = int(rng.integers(0, 13)) if (step % 4 == 0) else 0
+                    x, y_seq, _ = generate_s4_mqar_joint_batch(
+                        batch_size, n_keys=nk, n_moves=n_moves, rng=rng, filler_len=flen, device=device
+                    )
+            logits, _ = model(x, return_all_positions=True)
+            loss = F.cross_entropy(
+                logits.reshape(-1, n_classes), y_seq.reshape(-1), ignore_index=-100
+            )
+
+        elif task == "s5_swap":
+            # Identical training protocol to a5_compose over 120-element full symmetric group S_5
+            n_moves = int(rng.integers(4, 25))
+            flen = int(rng.integers(0, 13)) if (step % 4 == 0) else 0
+            x, y = generate_s5_batch(batch_size, n_moves=n_moves, rng=rng, filler_len=flen, device=device)
+            logits, _ = model(x, return_all_positions=True)
+            loss = F.cross_entropy(logits[:, 1:].reshape(-1, n_classes), y[:, 1:].reshape(-1))
         else:
             raise ValueError(f"Unknown task {task!r}")
 
@@ -412,6 +564,10 @@ def train_and_eval_job(job: Tuple[Any, ...]) -> Dict[str, Any]:
         metrics = evaluate_semantic_offset(model, device=device, n_eval=n_eval)
     elif task == "a5_mqar_joint":
         metrics = evaluate_a5_mqar_joint(model, device=device, n_eval=n_eval)
+    elif task == "s4_swap_mqar":
+        metrics = evaluate_s4_swap_mqar(model, device=device, n_eval=n_eval)
+    elif task == "s5_swap":
+        metrics = evaluate_s5_swap(model, device=device, n_eval=n_eval)
 
     gate_stats: Dict[str, Any] = {}
     for li, blk in enumerate(model.blocks):
@@ -419,8 +575,16 @@ def train_and_eval_job(job: Tuple[Any, ...]) -> Dict[str, Any]:
         eps_t = attn.get_epsilons() if hasattr(attn, "get_epsilons") else None
         if eps_t is not None:
             gate_stats[f"L{li}_eps"] = [round(v, 3) for v in eps_t.detach().cpu().tolist()]
-        if hasattr(attn, "spiral_eta"):
-            gate_stats[f"L{li}_lams"] = [round(v, 4) for v in F.softplus(attn.spiral_eta).detach().cpu().tolist()]
+        lam_t = attn.get_lambdas() if hasattr(attn, "get_lambdas") else None
+        if lam_t is not None:
+            gate_stats[f"L{li}_lams"] = [round(v, 4) for v in lam_t.detach().cpu().tolist()]
+        if hasattr(attn, "alpha_proj") and hasattr(attn, "beta_proj"):
+            gate_stats[f"L{li}_alpha_bias"] = [
+                round(v, 4) for v in torch.sigmoid(attn.alpha_proj.bias).detach().cpu().tolist()
+            ]
+            gate_stats[f"L{li}_beta_bias"] = [
+                round(v, 4) for v in (2.0 * torch.sigmoid(attn.beta_proj.bias)).detach().cpu().tolist()
+            ]
 
     elapsed = round(time.time() - t0, 2)
     print(

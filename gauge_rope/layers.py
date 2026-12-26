@@ -158,6 +158,56 @@ def quat_act_so4(g_left: torch.Tensor, g_right: torch.Tensor, v: torch.Tensor) -
     return quat_mul(quat_mul(g_left, v), quat_conj(g_right))
 
 
+def gated_deltanet_recurrence(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    alpha: torch.Tensor,
+    beta: torch.Tensor,
+) -> torch.Tensor:
+    """Exact fp32 causal Gated DeltaNet recurrence with beta in (0, 2) (Householder reflections).
+
+    S_t = alpha_t * S_{t-1} + beta_t * (v_t - alpha_t * (S_{t-1} @ k_t)) @ k_t^T
+    o_t = S_t @ q_t
+
+    Args:
+        q, k, v: (B, H, T, Dh) tensors.
+        alpha, beta: (B, H, T) scalar per-head gates (alpha in (0, 1), beta in (0, 2)).
+    Returns:
+        out: (B, H, T, Dh) tensor in q.dtype.
+    """
+    orig_dtype = q.dtype
+    B, H, T, Dh = q.shape
+    qf = q.float()
+    kf = k.float()
+    vf = v.float()
+    af = alpha.float().unsqueeze(-1)  # (B, H, T, 1)
+    bf = beta.float().unsqueeze(-1)   # (B, H, T, 1)
+
+    q_steps = qf.unbind(dim=2)
+    k_steps = kf.unbind(dim=2)
+    v_steps = vf.unbind(dim=2)
+    a_steps = af.unbind(dim=2)
+    b_steps = bf.unbind(dim=2)
+
+    S = torch.zeros((B, H, Dh, Dh), dtype=torch.float32, device=q.device)
+    outs = []
+    for t in range(T):
+        kt = k_steps[t]  # (B, H, Dh)
+        vt = v_steps[t]  # (B, H, Dh)
+        qt = q_steps[t]  # (B, H, Dh)
+        at = a_steps[t]  # (B, H, 1)
+        bt = b_steps[t]  # (B, H, 1)
+
+        sk = torch.matmul(S, kt.unsqueeze(-1)).squeeze(-1)  # (B, H, Dh)
+        delta = vt - at * sk
+        S = at.unsqueeze(-1) * S + (bt * delta).unsqueeze(-1) * kt.unsqueeze(-2)
+        ot = torch.matmul(S, qt.unsqueeze(-1)).squeeze(-1)  # (B, H, Dh)
+        outs.append(ot)
+
+    return torch.stack(outs, dim=2).to(dtype=orig_dtype)
+
+
 # ---------------------------------------------------------------------------
 # 2. Paper-1 Primitives (EMA Scan, 2D RoPE, Unmodified FlashAttention Helix)
 # ---------------------------------------------------------------------------
@@ -294,6 +344,9 @@ class CausalGaugeAttentionArm(nn.Module):
         "so4_twin_qkv",
         "per_block_so2_qkv",
         "graded_so2_so3_cay2",
+        "graded_so2_so3_cay2_stab",
+        "graded_124m_mixed",
+        "gated_deltanet",
     )
 
     def __init__(
@@ -396,13 +449,18 @@ class CausalGaugeAttentionArm(nn.Module):
             nn.init.normal_(self.omega_proj.weight, mean=0.0, std=0.15 / math.sqrt(d_model))
             self.omega_base = nn.Parameter(inv_freq.unsqueeze(0).expand(n_heads, self.n_planes).clone())
 
-        elif arm == "graded_so2_so3_cay2":
+        elif arm in ("graded_so2_so3_cay2", "graded_so2_so3_cay2_stab") or (
+            arm == "graded_124m_mixed" and n_heads < 4
+        ):
             # Role-Split Graded Fiber + Conformal Double-Cayley (quat_cayley2):
             # - When n_heads >= 2: first half of heads = pure Paper-1 Abelian SO(2) (hard-zero eps=0, full
             #   inv_freq spectrum, zero a_raw noise -> exact G4 bandpass!); second half = pure zero-base
             #   SO(3)+1 (omega_base == 0, zero Larmor precession, unattenuated O(1) quat_cayley2).
             # - When n_heads == 1: intra-head block-graded (B4//4 Abelian SO(2) blocks with hard-zero eps=0
             #   + remaining 3*B4//4 pure zero-base SO(3)+1 blocks with quat_cayley2).
+            # - For *_stab (and graded_124m_mixed fallback): slow non-Abelian head bounds damping via
+            #   lam_slow_na = 0.002 * sigmoid(spiral_eta_slow) (init 0.0005) to prevent early decay drift.
+            self._cap_slow_na_lam = arm != "graded_so2_so3_cay2"
             d_gate = max(8, d_model // n_heads) if n_heads >= 2 else max(16, (d_model // 2) // n_heads)
             self.ema_gate = EMANoveltyGate(d_model, n_heads, d_gate=d_gate, max_gamma=0.88)
 
@@ -424,8 +482,18 @@ class CausalGaugeAttentionArm(nn.Module):
                     if self.n_na_heads > 1
                     else torch.tensor([0.0008])
                 )
-                init_lams = torch.cat([lams_ab, lams_na], dim=0)
-                self.spiral_eta = nn.Parameter(torch.log(torch.expm1(init_lams)))
+                if self._cap_slow_na_lam:
+                    eta_ab = torch.log(torch.expm1(lams_ab))
+                    eta_na_slow = torch.tensor([math.log(0.25 / 0.75)], dtype=torch.float32)  # 0.002*0.25 = 0.0005
+                    if self.n_na_heads > 1:
+                        eta_na_rest = torch.log(torch.expm1(lams_na[1:]))
+                        init_eta = torch.cat([eta_ab, eta_na_slow, eta_na_rest], dim=0)
+                    else:
+                        init_eta = torch.cat([eta_ab, eta_na_slow], dim=0)
+                    self.spiral_eta = nn.Parameter(init_eta)
+                else:
+                    init_lams = torch.cat([lams_ab, lams_na], dim=0)
+                    self.spiral_eta = nn.Parameter(torch.log(torch.expm1(init_lams)))
 
                 # Hard-zero eps=0 on Abelian heads; learnable role-split eps ONLY on Non-Abelian heads
                 if self.n_na_heads == 1:
@@ -453,20 +521,119 @@ class CausalGaugeAttentionArm(nn.Module):
                 )
                 self.register_buffer("ab_inv_freq", ab_inv_freq, persistent=False)
 
-                self.spiral_eta = nn.Parameter(torch.log(torch.expm1(torch.tensor([0.005]))))
+                if self._cap_slow_na_lam:
+                    self.spiral_eta = nn.Parameter(torch.tensor([math.log(0.25 / 0.75)], dtype=torch.float32))
+                else:
+                    self.spiral_eta = nn.Parameter(torch.log(torch.expm1(torch.tensor([0.005]))))
                 self.eps_logit = nn.Parameter(torch.log(torch.tensor([0.05]) / 0.95))
                 self.omega_proj = nn.Linear(d_model, self.b_na * 3, bias=False)
                 nn.init.normal_(self.omega_proj.weight, mean=0.0, std=0.15 / math.sqrt(d_model))
 
+        elif arm == "graded_124m_mixed":
+            # Exact synthetic mirror of GradedGaugeAttention124M (for n_heads >= 4):
+            # - h=0..n_vault-1: Pure NoPE Vault (Phi=0, lambda=0, zero clock, zero rotation).
+            # - h=n_vault..n_vault+n_abelian-1: Pure Paper-1 Abelian SO(2) (hard-zero eps=0, lam_init=0.002).
+            # - Remaining n_graded heads: intra-head mixed 50% SO(2) + 50% zero-base SO(3)+1 (quat_cayley2),
+            #   with slow graded head damping bounded <= 0.002 via 0.002 * sigmoid(spiral_eta_slow).
+            assert n_heads >= 4
+            self.graded_mode = "mixed_124m"
+            self.n_vault = 1 if n_heads == 4 else max(1, n_heads // 4)
+            self.n_graded = 2 if n_heads == 4 else max(2, n_heads // 2)
+            self.n_abelian = n_heads - self.n_vault - self.n_graded
+            self.n_active = self.n_abelian + self.n_graded
+            self.b_ab = self.n_blocks // 2
+            self.b_na = self.n_blocks - self.b_ab
+            self.d_ab = self.b_ab * 4
+            self.d_na = self.b_na * 4
+
+            d_gate = max(8, d_model // n_heads)
+            self.ema_gate = EMANoveltyGate(d_model, self.n_active, d_gate=d_gate, max_gamma=0.88)
+
+            lams_ab = (
+                torch.logspace(math.log10(0.0008), math.log10(0.025), steps=self.n_abelian)
+                if self.n_abelian > 1
+                else torch.tensor([0.002])
+            )
+            lams_gr = (
+                torch.logspace(math.log10(0.0005), math.log10(0.040), steps=self.n_graded)
+                if self.n_graded > 1
+                else torch.tensor([0.0005])
+            )
+            eta_ab = torch.log(torch.expm1(lams_ab))
+            eta_gr_slow = torch.tensor([math.log(0.25 / 0.75)], dtype=torch.float32)  # 0.002*0.25 = 0.0005
+            if self.n_graded > 1:
+                eta_gr_rest = torch.log(torch.expm1(lams_gr[1:]))
+                init_eta = torch.cat([eta_ab, eta_gr_slow, eta_gr_rest], dim=0)
+            else:
+                init_eta = torch.cat([eta_ab, eta_gr_slow], dim=0)
+            self.spiral_eta = nn.Parameter(init_eta)
+
+            if self.n_graded == 1:
+                init_eps_na = torch.tensor([0.25])
+            elif self.n_graded == 2:
+                init_eps_na = torch.tensor([0.15, 0.85])
+            else:
+                init_eps_na = torch.linspace(0.10, 0.85, steps=self.n_graded)
+            self.eps_logit = nn.Parameter(torch.log(init_eps_na / (1.0 - init_eps_na)))
+
+            self.omega_proj = nn.Linear(d_model, self.n_graded * self.b_na * 3, bias=False)
+            nn.init.normal_(self.omega_proj.weight, mean=0.0, std=0.15 / math.sqrt(d_model))
+
+        elif arm == "gated_deltanet":
+            # Authentic Gated DeltaNet (Yang et al., ICLR 2025) with depthwise causal ShortConv1d(4)
+            # on Q, K, V + negative-eigenvalue beta in (0, 2) (Grazzi et al., 2025) so
+            # S_t = alpha_t S_{t-1} (I - beta_t k_t k_t^T) + beta_t v_t k_t^T expresses exact Householder reflections.
+            self.q_conv = nn.Conv1d(d_model, d_model, kernel_size=4, padding=3, groups=d_model)
+            self.k_conv = nn.Conv1d(d_model, d_model, kernel_size=4, padding=3, groups=d_model)
+            self.v_conv = nn.Conv1d(d_model, d_model, kernel_size=4, padding=3, groups=d_model)
+
+            self.alpha_proj = nn.Linear(d_model, n_heads, bias=True)
+            nn.init.normal_(self.alpha_proj.weight, mean=0.0, std=0.02)
+            nn.init.constant_(self.alpha_proj.bias, 3.0)  # sigmoid(3.0) ~ 0.953 long-range memory
+
+            self.beta_proj = nn.Linear(d_model, n_heads, bias=True)
+            nn.init.normal_(self.beta_proj.weight, mean=0.0, std=0.02)
+            nn.init.constant_(self.beta_proj.bias, 0.0)   # 2*sigmoid(0.0) = 1.0 exact delta rule, up to 2.0 Householder
+
     def get_epsilons(self) -> Optional[torch.Tensor]:
         if hasattr(self, "eps_logit"):
-            if self.arm == "graded_so2_so3_cay2" and self.graded_mode == "head":
-                return torch.cat(
-                    [torch.zeros(self.n_ab_heads, device=self.eps_logit.device), torch.sigmoid(self.eps_logit)],
-                    dim=0,
-                )
+            if self.arm in ("graded_so2_so3_cay2", "graded_so2_so3_cay2_stab") or (
+                self.arm == "graded_124m_mixed" and self.graded_mode != "mixed_124m"
+            ):
+                if self.graded_mode == "head":
+                    return torch.cat(
+                        [torch.zeros(self.n_ab_heads, device=self.eps_logit.device), torch.sigmoid(self.eps_logit)],
+                        dim=0,
+                    )
+                return torch.sigmoid(self.eps_logit)
+            if self.arm == "graded_124m_mixed" and self.graded_mode == "mixed_124m":
+                zeros = torch.zeros(self.n_vault + self.n_abelian, device=self.eps_logit.device)
+                return torch.cat([zeros, torch.sigmoid(self.eps_logit)], dim=0)
             return torch.sigmoid(self.eps_logit)
         return None
+
+    def get_lambdas(self) -> Optional[torch.Tensor]:
+        """Return `(H,)` helical damping rates respecting bounded slow non-Abelian heads and zero-lambda Vault heads."""
+        if not hasattr(self, "spiral_eta"):
+            return None
+        if self.arm == "graded_124m_mixed" and self.graded_mode == "mixed_124m":
+            lam_vault = torch.zeros(self.n_vault, device=self.spiral_eta.device, dtype=self.spiral_eta.dtype)
+            lam_ab = F.softplus(self.spiral_eta[: self.n_abelian])
+            lam_gr_slow = 0.002 * torch.sigmoid(self.spiral_eta[self.n_abelian : self.n_abelian + 1])
+            parts = [lam_vault, lam_ab, lam_gr_slow]
+            if self.n_graded > 1:
+                parts.append(F.softplus(self.spiral_eta[self.n_abelian + 1 :]))
+            return torch.cat(parts, dim=0)
+        if getattr(self, "_cap_slow_na_lam", False):
+            if self.graded_mode == "head":
+                lam_ab = F.softplus(self.spiral_eta[: self.n_ab_heads])
+                lam_na_slow = 0.002 * torch.sigmoid(self.spiral_eta[self.n_ab_heads : self.n_ab_heads + 1])
+                parts = [lam_ab, lam_na_slow]
+                if self.n_na_heads > 1:
+                    parts.append(F.softplus(self.spiral_eta[self.n_ab_heads + 1 :]))
+                return torch.cat(parts, dim=0)
+            return 0.002 * torch.sigmoid(self.spiral_eta)
+        return F.softplus(self.spiral_eta)
 
     def _compute_gauge_states(
         self, x: torch.Tensor
@@ -501,7 +668,8 @@ class CausalGaugeAttentionArm(nn.Module):
     ) -> Tuple[torch.Tensor, Optional[Dict[str, torch.Tensor]]]:
         B, T, D = x.shape
         H, Dh, B4 = self.n_heads, self.d_head, self.n_blocks
-        qkv = self.qkv(x).view(B, T, 3, H, Dh)
+        qkv_raw = self.qkv(x)
+        qkv = qkv_raw.view(B, T, 3, H, Dh)
         q = qkv[:, :, 0].transpose(1, 2)  # (B, H, T, Dh)
         k = qkv[:, :, 1].transpose(1, 2)
         v = qkv[:, :, 2].transpose(1, 2)
@@ -555,10 +723,13 @@ class CausalGaugeAttentionArm(nn.Module):
                 diag["spiral_lambdas"] = lambdas.detach()
                 diag["eps"] = torch.sigmoid(self.eps_logit).detach()
 
-        elif self.arm == "graded_so2_so3_cay2":
+        elif self.arm in ("graded_so2_so3_cay2", "graded_so2_so3_cay2_stab") or (
+            self.arm == "graded_124m_mixed" and self.graded_mode != "mixed_124m"
+        ):
             g_ema = self.ema_gate(x)  # (B, H, T)
             fog_clock = torch.cumsum(g_ema, dim=-1)
-            lambdas = F.softplus(self.spiral_eta)
+            lambdas = self.get_lambdas()
+            assert lambdas is not None
 
             if self.graded_mode == "head":
                 H_ab, H_na = self.n_ab_heads, self.n_na_heads
@@ -642,6 +813,110 @@ class CausalGaugeAttentionArm(nn.Module):
                     diag["eps"] = torch.sigmoid(self.eps_logit).detach()
                     diag["i_axis_mag"] = omega_na[..., 0].abs().mean().detach()
                     diag["jk_nonabelian_mag"] = omega_na[..., 1:3].abs().mean().detach()
+
+        elif self.arm == "graded_124m_mixed":
+            # Role-Split 124M Mirror: [Vault NoPE | Pure Abelian SO(2) | Intra-Head 50% SO(2) + 50% SO(3)+1]
+            n_v, n_ab, n_gr = self.n_vault, self.n_abelian, self.n_graded
+            h_gr_start = n_v + n_ab
+            d_ab, d_na, b_na = self.d_ab, self.d_na, self.b_na
+
+            g_act = self.ema_gate(x)  # (B, n_active, T)
+            clk_act = torch.cumsum(g_act, dim=-1)
+            clk_vault = torch.zeros((B, n_v, T), device=x.device, dtype=clk_act.dtype)
+            fog_clock = torch.cat([clk_vault, clk_act], dim=1)  # (B, H, T)
+            lambdas = self.get_lambdas()
+            assert lambdas is not None
+
+            # 1. Pure NoPE Vault heads (0..n_v-1): Phi = 0, lambda = 0
+            q_v = q[:, :n_v]
+            k_v = k[:, :n_v]
+            v_v = v[:, :n_v]
+
+            # 2. Pure Paper-1 Abelian SO(2) heads (n_v..h_gr_start-1): hard-zero eps = 0
+            clk_ab = clk_act[:, :n_ab]
+            ang_ab = clk_ab.unsqueeze(-1) * self.inv_freq.view(1, 1, 1, -1)
+            cos_ab, sin_ab = torch.cos(ang_ab), torch.sin(ang_ab)
+            q_ab = apply_rotary(q[:, n_v:h_gr_start], cos_ab, sin_ab)
+            k_ab = apply_rotary(k[:, n_v:h_gr_start], cos_ab, sin_ab)
+            v_ab = apply_rotary(v[:, n_v:h_gr_start], cos_ab, -sin_ab)
+
+            # 3. Intra-head mixed 50% SO(2) + 50% zero-base SO(3)+1 heads (h_gr_start..H-1)
+            g_gr_ema = g_act[:, n_ab:]
+            clk_gr = clk_act[:, n_ab:]
+            eps_na = torch.sigmoid(self.eps_logit).view(1, n_gr, 1)
+            g_na = eps_na + (1.0 - eps_na) * g_gr_ema
+
+            a_na = self.omega_proj(x).view(B, T, n_gr, b_na, 3).permute(0, 2, 1, 3, 4)
+            omega_na = g_na.unsqueeze(-1).unsqueeze(-1) * a_na
+            u_na = quat_cayley2(omega_na)
+            g_l = parallel_quat_scan(u_na)
+            g_l_inv = quat_conj(g_l)
+
+            q_gr_na = quat_act_so3(g_l_inv, q[:, h_gr_start:, :, d_ab:].reshape(B, n_gr, T, b_na, 4)).reshape(
+                B, n_gr, T, d_na
+            )
+            k_gr_na = quat_act_so3(g_l_inv, k[:, h_gr_start:, :, d_ab:].reshape(B, n_gr, T, b_na, 4)).reshape(
+                B, n_gr, T, d_na
+            )
+            v_gr_na = quat_act_so3(g_l_inv, v[:, h_gr_start:, :, d_ab:].reshape(B, n_gr, T, b_na, 4)).reshape(
+                B, n_gr, T, d_na
+            )
+
+            if d_ab > 0:
+                ang_gr_ab = clk_gr.unsqueeze(-1) * self.inv_freq[: d_ab // 2].view(1, 1, 1, -1)
+                cos_gr_ab, sin_gr_ab = torch.cos(ang_gr_ab), torch.sin(ang_gr_ab)
+                q_gr_ab = apply_rotary(q[:, h_gr_start:, :, :d_ab], cos_gr_ab, sin_gr_ab)
+                k_gr_ab = apply_rotary(k[:, h_gr_start:, :, :d_ab], cos_gr_ab, sin_gr_ab)
+                v_gr_ab = apply_rotary(v[:, h_gr_start:, :, :d_ab], cos_gr_ab, -sin_gr_ab)
+                q_gr = torch.cat([q_gr_ab, q_gr_na], dim=-1)
+                k_gr = torch.cat([k_gr_ab, k_gr_na], dim=-1)
+                v_gr = torch.cat([v_gr_ab, v_gr_na], dim=-1)
+            else:
+                q_gr, k_gr, v_gr = q_gr_na, k_gr_na, v_gr_na
+
+            q_t = torch.cat([q_v, q_ab, q_gr], dim=1)
+            k_t = torch.cat([k_v, k_ab, k_gr], dim=1)
+            v_t = torch.cat([v_v, v_ab, v_gr], dim=1)
+            attn_raw = flash_spiral_sdpa(q_t, k_t, v_t, fog_clock, lambdas)
+
+            out_v = attn_raw[:, :n_v]
+            out_ab = apply_rotary(attn_raw[:, n_v:h_gr_start], cos_ab, sin_ab)
+            out_gr_raw = attn_raw[:, h_gr_start:]
+            out_gr_na = quat_act_so3(g_l, out_gr_raw[..., d_ab:].reshape(B, n_gr, T, b_na, 4)).reshape(
+                B, n_gr, T, d_na
+            )
+            if d_ab > 0:
+                out_gr_ab = apply_rotary(out_gr_raw[..., :d_ab], cos_gr_ab, sin_gr_ab)
+                out_gr = torch.cat([out_gr_ab, out_gr_na], dim=-1)
+            else:
+                out_gr = out_gr_na
+            attn_out = torch.cat([out_v, out_ab, out_gr], dim=1)
+
+            if diag is not None:
+                z_v = torch.zeros((B, n_v, T), device=x.device, dtype=g_act.dtype)
+                diag["g_ema"] = torch.cat([z_v, g_act], dim=1).detach()
+                diag["g_eff"] = torch.cat([z_v, g_act[:, :n_ab], g_na], dim=1).detach()
+                diag["fog_clock"] = fog_clock.detach()
+                diag["spiral_lambdas"] = lambdas.detach()
+                eps_full = self.get_epsilons()
+                assert eps_full is not None
+                diag["eps"] = eps_full.detach()
+                diag["i_axis_mag"] = omega_na[..., 0].abs().mean().detach()
+                diag["jk_nonabelian_mag"] = omega_na[..., 1:3].abs().mean().detach()
+
+        elif self.arm == "gated_deltanet":
+            q_flat, k_flat, v_flat = qkv_raw.chunk(3, dim=-1)  # each (B, T, D)
+            q_c = self.q_conv(q_flat.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            k_c = self.k_conv(k_flat.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            v_gd = self.v_conv(v_flat.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            q_gd = F.normalize(F.silu(q_c), p=2.0, dim=-1, eps=1e-6)
+            k_gd = F.normalize(F.silu(k_c), p=2.0, dim=-1, eps=1e-6)
+            alpha = torch.sigmoid(self.alpha_proj(x)).transpose(1, 2)  # (B, H, T) in (0, 1)
+            beta = 2.0 * torch.sigmoid(self.beta_proj(x)).transpose(1, 2)  # (B, H, T) in (0, 2)
+            attn_out = gated_deltanet_recurrence(q_gd, k_gd, v_gd, alpha, beta)
+            if diag is not None:
+                diag["alpha_mean"] = alpha.mean(dim=(0, 2)).detach()
+                diag["beta_mean"] = beta.mean(dim=(0, 2)).detach()
 
         else:
             g_l, g_r, fog_clock, g_eff, omega_full = self._compute_gauge_states(x)

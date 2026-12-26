@@ -534,5 +534,230 @@ def generate_a5_mqar_joint_batch(
     )
 
 
+# ---------------------------------------------------------------------------
+# 6. Non-Icosahedral Octahedral Group S_4 (24 Elements, Pure 2-Register Swaps + MQAR)
+# ---------------------------------------------------------------------------
+
+
+def _build_s4_table() -> Tuple[List[Tuple[int, ...]], np.ndarray, List[int]]:
+    elems = list(itertools.permutations(range(4)))
+    assert len(elems) == 24
+    idx_map = {p: i for i, p in enumerate(elems)}
+    mul = np.empty((24, 24), dtype=np.int64)
+    # Left multiplication: (p o q)[k] = p[q[k]]
+    for i, p in enumerate(elems):
+        for j, q in enumerate(elems):
+            comp = tuple(p[q[k]] for k in range(4))
+            mul[i, j] = idx_map[comp]
+
+    # 0 = NOOP/identity, 1..6 = ALL 6 pairwise order-2 register swaps
+    gen_perms = [
+        (0, 1, 2, 3),  # 0: identity / NOOP
+        (1, 0, 2, 3),  # 1: swap (0, 1)
+        (2, 1, 0, 3),  # 2: swap (0, 2)
+        (3, 1, 2, 0),  # 3: swap (0, 3)
+        (0, 2, 1, 3),  # 4: swap (1, 2)
+        (0, 3, 2, 1),  # 5: swap (1, 3)
+        (0, 1, 3, 2),  # 6: swap (2, 3)
+    ]
+    gen_ids = [idx_map[p] for p in gen_perms]
+    return elems, mul, gen_ids
+
+
+S4_ELEMS, S4_MUL, S4_GENS = _build_s4_table()
+S4_ORDER = 24
+S4_IDENTITY = S4_GENS[0]
+S4_NUM_MOVES = 7  # 0 = NOOP/filler, 1..6 = 6 pairwise register swaps
+
+# Disjoint vocab for s4_swap_mqar:
+#   0..63  : 64 value tokens
+#   64..87 : 24 S_4 state-key tokens (KEY(s) = 64 + s)
+#   88..94 : 7 swap/NOOP move tokens (88 = NOOP, 89..94 = 6 pairwise swaps)
+#   95     : START_CHAIN token
+S4_MQAR_KEY_BASE = 64
+S4_MQAR_MOVE_BASE = 88
+S4_MQAR_START_TOK = 95
+S4_MQAR_VOCAB = 104
+
+
+def generate_s4_mqar_warmup_batch(
+    batch_size: int,
+    n_keys: int,
+    n_queries: int,
+    rng: np.random.Generator,
+    device: str = "cpu",
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Pure K-key, Q-query MQAR over the 24 S_4 key tokens (zero state-ID labels, 64-way value targets)."""
+    assert 1 <= n_keys <= S4_ORDER
+    prefix_len = 2 * n_keys
+    seq_len = prefix_len + 1 + n_queries
+    xs = np.empty((batch_size, seq_len), dtype=np.int64)
+    ys = np.full((batch_size, seq_len), -100, dtype=np.int64)
+    for b in range(batch_size):
+        keys = rng.choice(S4_ORDER, size=n_keys, replace=False)
+        vals = rng.integers(0, CONTENT_VOCAB, size=n_keys)
+        for ki in range(n_keys):
+            xs[b, 2 * ki] = S4_MQAR_KEY_BASE + int(keys[ki])
+            xs[b, 2 * ki + 1] = int(vals[ki])
+        xs[b, prefix_len] = S4_MQAR_START_TOK
+        q_idx = rng.choice(n_keys, size=n_queries, replace=(n_queries > n_keys))
+        for qi, slot in enumerate(q_idx):
+            xs[b, prefix_len + 1 + qi] = S4_MQAR_KEY_BASE + int(keys[slot])
+            ys[b, prefix_len + 1 + qi] = int(vals[slot])
+    return (
+        torch.from_numpy(xs).to(device=device, dtype=torch.long),
+        torch.from_numpy(ys).to(device=device, dtype=torch.long),
+    )
+
+
+def generate_s4_mqar_joint_batch(
+    batch_size: int,
+    n_keys: int,
+    n_moves: int,
+    rng: np.random.Generator,
+    filler_len: int = 0,
+    device: str = "cpu",
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Generate composite S_4 pure 2-register swap + lossless KV associative recall sequences.
+
+    Pure 64-way value supervision at every move hitting one of the K prefix keys (guaranteed hit at final step).
+    Zero state-ID auxiliary labels!
+    """
+    assert 1 <= n_keys <= S4_ORDER
+    assert n_moves >= 1 and filler_len >= 0
+    total_steps = n_moves + filler_len
+    prefix_len = 2 * n_keys
+    seq_len = prefix_len + 1 + total_steps
+    xs = np.empty((batch_size, seq_len), dtype=np.int64)
+    ys = np.full((batch_size, seq_len), -100, dtype=np.int64)
+    final_y = np.empty((batch_size,), dtype=np.int64)
+
+    for b in range(batch_size):
+        moves = rng.integers(1, S4_NUM_MOVES, size=n_moves)
+        if filler_len > 0:
+            slot_lens = _distribute_lengths(filler_len, n_moves + 1, rng)
+            toks: List[int] = [0] * int(slot_lens[0])
+            for mi in range(n_moves):
+                toks.append(int(moves[mi]))
+                if slot_lens[mi + 1] > 0:
+                    toks.extend([0] * int(slot_lens[mi + 1]))
+            move_arr = np.array(toks[:total_steps], dtype=np.int64)
+        else:
+            move_arr = moves
+
+        states = np.empty(total_steps, dtype=np.int64)
+        st = S4_IDENTITY
+        for t in range(total_steps):
+            st = int(S4_MUL[S4_GENS[int(move_arr[t])], st])
+            states[t] = st
+        s_final = int(states[-1])
+
+        other_pool = np.delete(np.arange(S4_ORDER, dtype=np.int64), s_final)
+        other_keys = rng.choice(other_pool, size=n_keys - 1, replace=False)
+        keys = np.concatenate([np.array([s_final], dtype=np.int64), other_keys])
+        rng.shuffle(keys)
+        vals = rng.integers(0, CONTENT_VOCAB, size=n_keys)
+        kv_map = {int(k): int(v) for k, v in zip(keys, vals)}
+
+        for ki in range(n_keys):
+            xs[b, 2 * ki] = S4_MQAR_KEY_BASE + int(keys[ki])
+            xs[b, 2 * ki + 1] = int(vals[ki])
+        xs[b, prefix_len] = S4_MQAR_START_TOK
+        xs[b, prefix_len + 1 :] = S4_MQAR_MOVE_BASE + move_arr
+
+        for t in range(total_steps):
+            s_t = int(states[t])
+            if s_t in kv_map:
+                ys[b, prefix_len + 1 + t] = kv_map[s_t]
+        final_y[b] = kv_map[s_final]
+
+    return (
+        torch.from_numpy(xs).to(device=device, dtype=torch.long),
+        torch.from_numpy(ys).to(device=device, dtype=torch.long),
+        torch.from_numpy(final_y).to(device=device, dtype=torch.long),
+    )
+
+
+# ---------------------------------------------------------------------------
+# 7. Non-SO(3) Full 5-Register Variable Swaps S_5 (120 Elements, NC^1-Complete)
+# ---------------------------------------------------------------------------
+
+
+def _build_s5_table() -> Tuple[List[Tuple[int, ...]], np.ndarray, List[int]]:
+    elems = list(itertools.permutations(range(5)))
+    assert len(elems) == 120
+    idx_map = {p: i for i, p in enumerate(elems)}
+    mul = np.empty((120, 120), dtype=np.int64)
+    # Left multiplication: (p o q)[k] = p[q[k]]
+    for i, p in enumerate(elems):
+        for j, q in enumerate(elems):
+            comp = tuple(p[q[k]] for k in range(5))
+            mul[i, j] = idx_map[comp]
+
+    # 0 = NOOP/identity, 1..5 = 5 order-2 cyclic-adjacent variable swaps generating all 120 elements of S_5
+    gen_perms = [
+        (0, 1, 2, 3, 4),  # 0: identity / NOOP
+        (1, 0, 2, 3, 4),  # 1: swap (0, 1)
+        (0, 2, 1, 3, 4),  # 2: swap (1, 2)
+        (0, 1, 3, 2, 4),  # 3: swap (2, 3)
+        (0, 1, 2, 4, 3),  # 4: swap (3, 4)
+        (4, 1, 2, 3, 0),  # 5: swap (0, 4)
+    ]
+    gen_ids = [idx_map[p] for p in gen_perms]
+    return elems, mul, gen_ids
+
+
+S5_ELEMS, S5_MUL, S5_GENS = _build_s5_table()
+S5_ORDER = 120
+S5_IDENTITY = S5_GENS[0]
+S5_NUM_MOVES = 6  # 0 = NOOP/filler, 1..5 = 5 order-2 swaps
+
+
+def generate_s5_batch(
+    batch_size: int,
+    n_moves: int,
+    rng: np.random.Generator,
+    filler_len: int = 0,
+    device: str = "cpu",
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Generate batch of full S_5 5-register swap sequences `[START, tok_1, ..., tok_T]`.
+
+    Returns:
+        x: (B, 1 + n_moves + filler_len) long token IDs (reusing TOTAL_VOCAB=80, START_TOK=73, moves 0..5).
+        y: (B, 1 + n_moves + filler_len) exact cumulative S_5 state ID in [0, 119] at every position.
+    """
+    total_steps = n_moves + filler_len
+    seq_len = 1 + total_steps
+    xs = np.empty((batch_size, seq_len), dtype=np.int64)
+    ys = np.empty((batch_size, seq_len), dtype=np.int64)
+    xs[:, 0] = START_TOK
+    ys[:, 0] = S5_IDENTITY
+
+    for b in range(batch_size):
+        moves = rng.integers(1, S5_NUM_MOVES, size=n_moves)
+        if filler_len > 0:
+            slot_lens = _distribute_lengths(filler_len, n_moves + 1, rng)
+            toks: List[int] = [0] * int(slot_lens[0])
+            for mi in range(n_moves):
+                toks.append(int(moves[mi]))
+                if slot_lens[mi + 1] > 0:
+                    toks.extend([0] * int(slot_lens[mi + 1]))
+            tok_arr = np.array(toks[:total_steps], dtype=np.int64)
+        else:
+            tok_arr = moves
+
+        state = S5_IDENTITY
+        for t in range(total_steps):
+            tok = int(tok_arr[t])
+            xs[b, t + 1] = tok
+            state = int(S5_MUL[S5_GENS[tok], state])
+            ys[b, t + 1] = state
+
+    return (
+        torch.from_numpy(xs).to(device=device, dtype=torch.long),
+        torch.from_numpy(ys).to(device=device, dtype=torch.long),
+    )
+
+
 if __name__ == "__main__":
     pass
