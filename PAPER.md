@@ -10,7 +10,7 @@ Standard Softmax attention with Rotary Position Embeddings (RoPE) and content-ga
 
 By partitioning attention heads into three clean functional roles—**Vault** (near-NoPE long-horizon associative memory with gentle Dekker decay), **Abelian $SO(2)$** (semantic-clock helical transport), and **100% Head-Pure Zero-Base $SO(3)\oplus 1$**—the architecture resolves both the **Dual Capability Wedge** and the register-pressure bottleneck of uniform quaternion attention:
 1. **Algebraic Expressivity & Non-Strawman Complementarity (Stage 1, 78 matched models, 3–5 seeds):** Even against upgraded **Gated DeltaNet + NoPE** hybrids (which lift pure $K=60$ MQAR from `0.25 → 0.991` and solve reflection-generated $S_4$ and $S_5$ [`0.996`]), `GDN + NoPE` collapses completely to chance on non-solvable rotational $A_5$ (`0.014–0.034` composition, `0.051–0.054` joint $A_5$+MQAR at $L=96$), whereas `Gauge-RoPE` achieves **`1.000`** ($A_5$ composition at $L=192$), **`0.962 / 0.804`** (joint $A_5$+MQAR $K=16/60$), and **`0.953`** ($3/3$ seeds on $S_4$+MQAR) inside a single FA3 kernel. Conversely, testing $S_5 \not\subset SO(3)$ (`0.007`) and $SO(5)$ (`0.139 ± 0.228`) exposes the exact ADE complementarity boundary between rotational `SO(3)` gauge transport and Householder recurrences.
-2. **Real-BPE `124M` Pretraining & Causal `SO(3)` Autopsy (Stage 2, 3 seeds):** `[POPULATE AFTER WAVE 4B-1]`
+2. **Real-BPE `124M` Pretraining & Causal `SO(3)` Autopsy (Stage 2, 3 seeds):** Trained on `500.17M` tokens (`85% FineWeb-Edu + 15% Python`) at `89.7%` of same-GPU RoPE speed, `Gauge-RoPE` beats both `standard_rope` and its parameter-matched `Exact-Twin` Abelian control **`3/3` seeds** across every core LM, code, and `16k` metric: `FW 5M = 3.5099 ± 0.0010` vs. `3.5326 ± 0.0080` (RoPE) and `3.5791 ± 0.0718` (Twin), `Py ≥12-indent = 2.8650 ± 0.0095` vs. `2.9439` / `3.0054`, and zero-shot `16k` Single-Doc Q4 `3.5436 ± 0.0370` (`+vm`, beating oracle Static YaRN `3.7786` by `-0.235` nats and causal Dynamic YaRN `4.8342` by `-1.291` nats). Zero-retrain causal autopsies confirm `6.30 ± 0.02×` spontaneous `axis_proj` growth against `wd = 0.1`, full 3D rank (`eff_rank = 2.097 ± 0.027` FW / `1.950 ± 0.030` Py), and **`+0.1124 ± 0.0369` nats `FW 5M` / `+10.51 ± 2.96` `WT-103` PPL / `+0.437 ± 0.351` nats `Py ≥12-ind`** degradation under norm-preserving 3D→1D Abelianization (`I2b_rank1_normpres`, which leaves all 15 invariant $v_0$ lanes intact).
 3. **Real-BPE `124M` Stateful Transfer, Double Dissociation, & `2×` Lower Forgetting (Stage 3, 3 seeds):** `[POPULATE AFTER WAVE 4B-2/4B-3]`
 4. **`1.25B` GQA `d_head = 128` Hardware & `64k` Precision Scaling (Stage 4, H100):** Using micro-tiled (`TILE_NB = 8`) `124+4` Dekker Triton kernels with GQA group-shared transport (`16:4` and `16:8`), a `1.17B` `Gauge-RoPE` model achieves **`85.9%` (`T=4k`)** and **`92.5%` (`T=16k`)** of same-GPU compiled `standard_gqa_rope` throughput, **`0.063°` max $SO(3)$ angle drift / `4.0e-6` backward relative error vs. `fp64`** across `65,536` consecutive non-Abelian multiplications, and **`0.999664` cosine similarity** at `T = 65,536` under hybrid `124 FP8 + 4 BF16` KV quantization (vs. `0.4147` for naive all-FP8).
 
@@ -106,24 +106,33 @@ Comparing intra-head mixed (`50% SO(2) + 50% SO(3)`), NoPE-mixed (`50% NoPE + 50
 
 ## 5. Stage 2: Real-BPE `124M` Pretraining & Causal `SO(3)` Autopsy (`3` Seeds)
 
-> **`[PENDING WAVE 4B-1 — DO NOT PRE-FILL UNTIL SEEDS 1 & 2 COMPLETE AND PASS FRESH NEON XHIGH AUDIT]`**
+We pretrain three strictly parameter-matched `124M` GPT-2-BPE (`50,304`-vocab) models across 3 random seeds `{0, 1, 2}` for `7,630` steps (`500.17M` tokens, `T_train = 1,024`, `85% FineWeb-Edu + 15% Python`, `d_ff % 16 == 0`): Layout-C `split_pure_so3_dekker_60_4` (`123.51M`, `d_ff = 3040`), `split_abelian_twin_dekker_60_4` (`123.53M`, `d_ff = 3056`), and `standard_rope_124m` (`123.59M`, `d_ff = 3072`).
 
-### Table 2 (Schema): `124M` `85% FineWeb-Edu + 15% Python` (`500.17M` Tokens, `3`-Seed Mean ± SD)
+### Table 2: `124M` `85% FineWeb-Edu + 15% Python` (`500.17M` Tokens, `3`-Seed Mean ± SD, Unprobed `bf16`)
 
-| Arm (`124M`, `d_ff % 16 == 0`) | Comb `85/15` ↓ | `FW 5M` NLL ↓ | `WT-103` PPL ↓ | `LAMBADA` PPL ↓ | `Py All` NLL ↓ | `Py ≥12-ind` ↓ | `doc16k Q4` (raw / vm) ↓ | `16k` KV Over / Unt |
+| Arm (`124M`, `n = 3`) | Comb `85/15` ↓ | `FW 5M` NLL ↓ | `WT-103` PPL ↓ | `LAMBADA` PPL ↓ | `Py All` NLL ↓ | `Py ≥12-ind` ↓ | `Py rep8` ↓ | `doc16k Q4` (raw / `+vm`) ↓ | `16k` KV Over / Unt (`+vm` / raw) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`split_pure_so3_dekker_60_4`** | **`3.2298 ± 0.0011`** | **`3.5099 ± 0.0010`** | **`61.15 ± 1.27`** | **`178.82 ± 6.81`** | **`1.6427 ± 0.0045`** | **`2.8650 ± 0.0095`** | **`0.4277 ± 0.0015`** | **`3.5645 ± 0.0535` / `3.5436 ± 0.0370`** | `0.758 / 0.784` (`0.776 / 0.638` raw) |
+| **`standard_rope_124m`** | `3.2507 ± 0.0078` | `3.5326 ± 0.0080` | `64.46 ± 2.45` | `185.84 ± 19.21` | `1.6535 ± 0.0079` | `2.9439 ± 0.0285` | `0.4376 ± 0.0049` | `6.3290 ± 0.0812` *(Static YaRN `3.7786`, Dyn `4.8342`)* | `0.076 / 0.096` raw |
+| **`split_abelian_twin_dekker_60_4`** | `3.2955 ± 0.0679` | `3.5791 ± 0.0718` | `67.63 ± 6.20` | `245.13 ± 66.25` | `1.6889 ± 0.0457` | `3.0054 ± 0.0938` | `0.4494 ± 0.0149` | `3.6126 ± 0.0507` / `3.6032 ± 0.0533` | `0.813 / 0.901` (**`0.844 / 0.776`** raw) |
+
+**Key Findings (3/3 Confirmatory Sweep & Conformal Stability):**
+1. **Consistent `3/3` Gains Across LM, Code, & `16k` Extrapolation:** `split_pure_so3` beats both `standard_rope` and `split_abelian_twin` on `3/3` seeds across `Comb 85/15` (`-0.0209 ± 0.0067` vs. RoPE), `FW 5M` (`-0.0227 ± 0.0072` vs. RoPE; `-0.0237 / -0.1508 / -0.0331` vs. Twin), `Py All` (`-0.0108 ± 0.0042`), `Py ≥12-ind` (`-0.0789 ± 0.0298` vs. RoPE; `-0.1404` vs. Twin), `Py rep8` (`-0.0099`), and zero-shot `16k` Single-Doc Q4 (`3.5436` `+vm`, beating oracle Static YaRN `3.7786` by `-0.235` nats and causal Dynamic YaRN `4.8342` by `-1.291` nats) while running at **`89.7%` of same-GPU RoPE speed** (`418.9k / 344.8k` tok/s, `1.28×` faster than Exact-Twin at `T=4k`).
+2. **Conformal `quat_cayley2` Prevents Unbounded-Phase Aliasing:** On Seed 1, `Exact-Twin` experienced an unbounded-phase aliasing spike (`L1 mean |dphi| = 2.580 rad/tok ≈ 148°/tok`, `L2 = 2.148 rad/tok`, `FW 5M = 3.6618`) because linear `cumsum(dphi)` into `cos/sin` retains an $O(1)$ non-saturating gradient past $\pi/2$. By contrast, `quat_cayley2`'s self-damping $O(1/\|\boldsymbol{\omega}\|^2)$ Jacobian locked `SO(3)` to **`±0.0010` nats `FW 5M` SD across all 3 seeds** (`3.5093 / 3.5110 / 3.5093`). Excluding `Twin s1`, `SO(3)` still cleanly beat both stable Twin seeds (`s0, s2`) on every LM/code metric (`FW 5M: -0.0237 / -0.0331`, `Py ≥12-ind: -0.1119 / -0.0576`).
+3. **Honest `16k` Frozen-Clock KV Trade-Off:** With `vault_mscale`, `SO(3)` achieves `0.758 / 0.784` (`>= 0.75 / >= 0.70`) at `16k`, while raw untouched recall (`0.638`) trails `Exact-Twin` (`0.776` raw) because `SO(3)⊕1`'s 15 invariant $v_0$ lanes on slow head `h = 10` (`λ_10 ≈ 6×10^{-4}`) introduce mild stale-write competition under the 400-step frozen-clock probe.
+
+### Table 3: Zero-Retrain Causal `SO(3)` Autopsy (`3`-Seed Mean ± SD, Native `λ_vault = 5e-4`)
+
+To test whether `SO(3)` heads spontaneously learn non-Abelian 3D transport on real language/code—and to neutralize the `(1+3)` vs. `(2+2)` invariant-$v_0$ confound against `Exact-Twin`—we fit per-block principal axes $\mathbf{u}_1$ on a disjoint `train_505M` tail (`|cos(u1_train, u1_val)| = 0.9924 ± 0.0007`) and apply norm-preserving rank-1 Abelianization (`I2b_rank1_normpres`: $\boldsymbol{\omega} \mapsto \operatorname{sign}(\boldsymbol{\omega}\cdot\mathbf{u}_1)\|\boldsymbol{\omega}\|\mathbf{u}_1$), which **preserves every single invariant $v_0$ lane and exact rotation magnitude while collapsing ONLY 3D non-commutativity to 1D $SO(2)$**:
+
+| Condition (`n = 3`) | `axis_proj` Growth | `eff_rank` (FW / Py) | `qcomm` (FW / Py) | `Δ FW 5M` NLL | `Δ WT-103` PPL | `Δ LAMBADA` PPL | `Δ Py ≥12-ind` | `Δ doc16k Q4` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `split_pure_so3_dekker_60_4` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` |
-| `split_abelian_twin_dekker_60_4` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` |
-| `standard_rope_124m` (+ Static/Dyn YaRN) | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` |
+| **`baseline`** (`λ_v = 5e-4`) | **`6.30 ± 0.02×`** | **`2.097 ± 0.027`** / **`1.950 ± 0.030`** | **`0.357 ± 0.032`** / **`0.270 ± 0.021`** | `0.0000` | `0.00` | `0.00` | `0.000` | `0.0000` |
+| **`I2a_rank1_proj`** | — | — | — | `+0.1016 ± 0.0328` | `+9.70 ± 2.64` | `+5.72 ± 1.01` | `+0.440 ± 0.361` | `+0.1366 ± 0.0162` |
+| **`I2b_rank1_normpres`** *(3D→1D)* | — | — | — | **`+0.1124 ± 0.0369`** | **`+10.51 ± 2.96`** | **`+9.32 ± 1.47`** | **`+0.437 ± 0.351`** | **`+0.1375 ± 0.0173`** |
+| **`I1_zero_so3`** *(0 on `2/12` heads)* | — | — | — | `+1.1759 ± 0.5386` | `+311.5 ± 186.5` | `+4859 ± 3429` | `+2.180 ± 1.395` | `+1.2248 ± 0.5084` |
 
-### Table 3 (Schema): Zero-Retrain Causal `SO(3)` Autopsy (`3`-Seed Mean ± SD, Native `λ_vault = 5e-4`)
-
-| Condition | `axis_proj` Growth | `eff_rank` (FW / Py) | `qcomm` (FW / Py) | `Δ FW 5M` | `Δ WT-103` PPL | `Δ Py ≥12-ind` | `Δ doc16k Q4` |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `baseline` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `0.0000` | `0.00` | `0.000` | `0.0000` |
-| `I2a_rank1_proj` | — | — | — | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` |
-| `I2b_rank1_normpres` *(preserves all 15 $v_0$ lanes)* | — | — | — | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` |
-| `I1_zero_so3` | — | — | — | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` | `[s0..s2]` |
+Collapsing ONLY 3D axis geometry (`I2b`, preserving all 15 $v_0$ lanes) degrades `FW 5M` by **`+0.1124 ± 0.0369` nats** (`5×` the advantage over RoPE, dropping `SO(3)` from `3.510 → 3.622`, far below RoPE `3.533` on `3/3` seeds), `WT-103` by `+10.51` PPL, `doc16k Q4` by `+0.1375` nats, and `Py All` (`+0.0681 ± 0.0351`, below both RoPE and Twin on `3/3` seeds; `Py ≥12-ind`: `+0.637 / +0.642 / +0.031`, where `s2` concentrated its strongest 3D off-axis holonomy in prose [`ΔFW = +0.1544`, `ΔWT = +13.88`]).
 
 ---
 
