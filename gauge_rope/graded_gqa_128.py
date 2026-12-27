@@ -510,17 +510,17 @@ if HAS_TRITON:
                     nk1 = tl.load(QKV_ptr + row_in + k_off_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
                     nk2 = tl.load(QKV_ptr + row_in + k_off_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
                     nk3 = tl.load(QKV_ptr + row_in + k_off_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
-                    dky0 = tl.load(DK_ptr + kv_out_row + ch_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
-                    dky1 = tl.load(DK_ptr + kv_out_row + ch_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
-                    dky2 = tl.load(DK_ptr + kv_out_row + ch_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
-                    dky3 = tl.load(DK_ptr + kv_out_row + ch_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
-                    dk0, dk1, dk2, dk3, dg0, dg1, dg2, dg3 = _qact_inv_bwd_gqa_inline(
-                        g0, g1, g2, g3, nk0, nk1, nk2, nk3, dky0, dky1, dky2, dky3
+                    ndky0 = tl.load(DK_ptr + kv_out_row + ch_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
+                    ndky1 = tl.load(DK_ptr + kv_out_row + ch_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                    ndky2 = tl.load(DK_ptr + kv_out_row + ch_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                    ndky3 = tl.load(DK_ptr + kv_out_row + ch_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
+                    ndk0, ndk1, ndk2, ndk3, dg0, dg1, dg2, dg3 = _qact_inv_bwd_gqa_inline(
+                        g0, g1, g2, g3, nk0, nk1, nk2, nk3, ndky0, ndky1, ndky2, ndky3
                     )
-                    tl.store(DQKV_ptr + row_dout + k_off_nb + 0, dk0, mask=mask_nb)
-                    tl.store(DQKV_ptr + row_dout + k_off_nb + 1, dk1, mask=mask_nb)
-                    tl.store(DQKV_ptr + row_dout + k_off_nb + 2, dk2, mask=mask_nb)
-                    tl.store(DQKV_ptr + row_dout + k_off_nb + 3, dk3, mask=mask_nb)
+                    tl.store(DQKV_ptr + row_dout + k_off_nb + 0, ndk0, mask=mask_nb)
+                    tl.store(DQKV_ptr + row_dout + k_off_nb + 1, ndk1, mask=mask_nb)
+                    tl.store(DQKV_ptr + row_dout + k_off_nb + 2, ndk2, mask=mask_nb)
+                    tl.store(DQKV_ptr + row_dout + k_off_nb + 3, ndk3, mask=mask_nb)
 
                     # V backward
                     v_off_nb = (124 * (H_Q + H_KV) + hk * 128) + ch_nb
@@ -528,17 +528,17 @@ if HAS_TRITON:
                     nv1 = tl.load(QKV_ptr + row_in + v_off_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
                     nv2 = tl.load(QKV_ptr + row_in + v_off_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
                     nv3 = tl.load(QKV_ptr + row_in + v_off_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
-                    dvy0 = tl.load(DV_ptr + kv_out_row + ch_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
-                    dvy1 = tl.load(DV_ptr + kv_out_row + ch_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
-                    dvy2 = tl.load(DV_ptr + kv_out_row + ch_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
-                    dvy3 = tl.load(DV_ptr + kv_out_row + ch_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
-                    dv0, dv1, dv2, dv3, dgv0, dgv1, dgv2, dgv3 = _qact_inv_bwd_gqa_inline(
-                        g0, g1, g2, g3, nv0, nv1, nv2, nv3, dvy0, dvy1, dvy2, dvy3
+                    ndvy0 = tl.load(DV_ptr + kv_out_row + ch_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
+                    ndvy1 = tl.load(DV_ptr + kv_out_row + ch_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                    ndvy2 = tl.load(DV_ptr + kv_out_row + ch_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                    ndvy3 = tl.load(DV_ptr + kv_out_row + ch_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
+                    ndv0, ndv1, ndv2, ndv3, dgv0, dgv1, dgv2, dgv3 = _qact_inv_bwd_gqa_inline(
+                        g0, g1, g2, g3, nv0, nv1, nv2, nv3, ndvy0, ndvy1, ndvy2, ndvy3
                     )
-                    tl.store(DQKV_ptr + row_dout + v_off_nb + 0, dv0, mask=mask_nb)
-                    tl.store(DQKV_ptr + row_dout + v_off_nb + 1, dv1, mask=mask_nb)
-                    tl.store(DQKV_ptr + row_dout + v_off_nb + 2, dv2, mask=mask_nb)
-                    tl.store(DQKV_ptr + row_dout + v_off_nb + 3, dv3, mask=mask_nb)
+                    tl.store(DQKV_ptr + row_dout + v_off_nb + 0, ndv0, mask=mask_nb)
+                    tl.store(DQKV_ptr + row_dout + v_off_nb + 1, ndv1, mask=mask_nb)
+                    tl.store(DQKV_ptr + row_dout + v_off_nb + 2, ndv2, mask=mask_nb)
+                    tl.store(DQKV_ptr + row_dout + v_off_nb + 3, ndv3, mask=mask_nb)
                     dg0 += dgv0
                     dg1 += dgv1
                     dg2 += dgv2
@@ -553,17 +553,17 @@ if HAS_TRITON:
                         nq1 = tl.load(QKV_ptr + row_in + q_off_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
                         nq2 = tl.load(QKV_ptr + row_in + q_off_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
                         nq3 = tl.load(QKV_ptr + row_in + q_off_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
-                        dqy0 = tl.load(DQ_ptr + q_out_nb + 0, mask=mask_nb, other=0.0).to(tl.float32) * scale_q
-                        dqy1 = tl.load(DQ_ptr + q_out_nb + 1, mask=mask_nb, other=0.0).to(tl.float32) * scale_q
-                        dqy2 = tl.load(DQ_ptr + q_out_nb + 2, mask=mask_nb, other=0.0).to(tl.float32) * scale_q
-                        dqy3 = tl.load(DQ_ptr + q_out_nb + 3, mask=mask_nb, other=0.0).to(tl.float32) * scale_q
-                        dq0, dq1, dq2, dq3, dgq0, dgq1, dgq2, dgq3 = _qact_inv_bwd_gqa_inline(
-                            g0, g1, g2, g3, nq0, nq1, nq2, nq3, dqy0, dqy1, dqy2, dqy3
+                        ndqy0 = tl.load(DQ_ptr + q_out_nb + 0, mask=mask_nb, other=0.0).to(tl.float32) * scale_q
+                        ndqy1 = tl.load(DQ_ptr + q_out_nb + 1, mask=mask_nb, other=0.0).to(tl.float32) * scale_q
+                        ndqy2 = tl.load(DQ_ptr + q_out_nb + 2, mask=mask_nb, other=0.0).to(tl.float32) * scale_q
+                        ndqy3 = tl.load(DQ_ptr + q_out_nb + 3, mask=mask_nb, other=0.0).to(tl.float32) * scale_q
+                        ndq0, ndq1, ndq2, ndq3, dgq0, dgq1, dgq2, dgq3 = _qact_inv_bwd_gqa_inline(
+                            g0, g1, g2, g3, nq0, nq1, nq2, nq3, ndqy0, ndqy1, ndqy2, ndqy3
                         )
-                        tl.store(DQKV_ptr + row_dout + q_off_nb + 0, dq0, mask=mask_nb)
-                        tl.store(DQKV_ptr + row_dout + q_off_nb + 1, dq1, mask=mask_nb)
-                        tl.store(DQKV_ptr + row_dout + q_off_nb + 2, dq2, mask=mask_nb)
-                        tl.store(DQKV_ptr + row_dout + q_off_nb + 3, dq3, mask=mask_nb)
+                        tl.store(DQKV_ptr + row_dout + q_off_nb + 0, ndq0, mask=mask_nb)
+                        tl.store(DQKV_ptr + row_dout + q_off_nb + 1, ndq1, mask=mask_nb)
+                        tl.store(DQKV_ptr + row_dout + q_off_nb + 2, ndq2, mask=mask_nb)
+                        tl.store(DQKV_ptr + row_dout + q_off_nb + 3, ndq3, mask=mask_nb)
                         dg0 += dgq0
                         dg1 += dgq1
                         dg2 += dgq2
@@ -655,15 +655,15 @@ if HAS_TRITON:
                     hq = hk * G + g_i
                     in_nb = ((b * H_Q + hq) * T + offs_t64[:, None]) * 128 + ch_nb
                     out_nb = ((b * T + offs_t64[:, None]) * H_Q + hq) * 128 + ch_nb
-                    x0 = tl.load(X_ptr + in_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
-                    x1 = tl.load(X_ptr + in_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
-                    x2 = tl.load(X_ptr + in_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
-                    x3 = tl.load(X_ptr + in_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
-                    y0, y1, y2, y3 = _qact_gqa_inline(g0, g1, g2, g3, x0, x1, x2, x3)
-                    tl.store(Y_ptr + out_nb + 0, y0, mask=mask_nb)
-                    tl.store(Y_ptr + out_nb + 1, y1, mask=mask_nb)
-                    tl.store(Y_ptr + out_nb + 2, y2, mask=mask_nb)
-                    tl.store(Y_ptr + out_nb + 3, y3, mask=mask_nb)
+                    nx0 = tl.load(X_ptr + in_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
+                    nx1 = tl.load(X_ptr + in_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                    nx2 = tl.load(X_ptr + in_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                    nx3 = tl.load(X_ptr + in_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
+                    ny0, ny1, ny2, ny3 = _qact_gqa_inline(g0, g1, g2, g3, nx0, nx1, nx2, nx3)
+                    tl.store(Y_ptr + out_nb + 0, ny0, mask=mask_nb)
+                    tl.store(Y_ptr + out_nb + 1, ny1, mask=mask_nb)
+                    tl.store(Y_ptr + out_nb + 2, ny2, mask=mask_nb)
+                    tl.store(Y_ptr + out_nb + 3, ny3, mask=mask_nb)
 
     @triton.jit
     def _graded_gqa128_out_bwd_kernel(
@@ -763,21 +763,21 @@ if HAS_TRITON:
                     hq = hk * G + g_i
                     in_nb = ((b * H_Q + hq) * T + offs_t64[:, None]) * 128 + ch_nb
                     out_nb = ((b * T + offs_t64[:, None]) * H_Q + hq) * 128 + ch_nb
-                    x0 = tl.load(X_ptr + in_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
-                    x1 = tl.load(X_ptr + in_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
-                    x2 = tl.load(X_ptr + in_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
-                    x3 = tl.load(X_ptr + in_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
-                    dy0 = tl.load(DY_ptr + out_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
-                    dy1 = tl.load(DY_ptr + out_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
-                    dy2 = tl.load(DY_ptr + out_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
-                    dy3 = tl.load(DY_ptr + out_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
-                    dx0, dx1, dx2, dx3, dgi0, dgi1, dgi2, dgi3 = _qact_fwd_bwd_gqa_inline(
-                        g0, g1, g2, g3, x0, x1, x2, x3, dy0, dy1, dy2, dy3
+                    nx0 = tl.load(X_ptr + in_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
+                    nx1 = tl.load(X_ptr + in_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                    nx2 = tl.load(X_ptr + in_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                    nx3 = tl.load(X_ptr + in_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
+                    ndy0 = tl.load(DY_ptr + out_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
+                    ndy1 = tl.load(DY_ptr + out_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                    ndy2 = tl.load(DY_ptr + out_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                    ndy3 = tl.load(DY_ptr + out_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
+                    ndx0, ndx1, ndx2, ndx3, dgi0, dgi1, dgi2, dgi3 = _qact_fwd_bwd_gqa_inline(
+                        g0, g1, g2, g3, nx0, nx1, nx2, nx3, ndy0, ndy1, ndy2, ndy3
                     )
-                    tl.store(DX_ptr + in_nb + 0, dx0, mask=mask_nb)
-                    tl.store(DX_ptr + in_nb + 1, dx1, mask=mask_nb)
-                    tl.store(DX_ptr + in_nb + 2, dx2, mask=mask_nb)
-                    tl.store(DX_ptr + in_nb + 3, dx3, mask=mask_nb)
+                    tl.store(DX_ptr + in_nb + 0, ndx0, mask=mask_nb)
+                    tl.store(DX_ptr + in_nb + 1, ndx1, mask=mask_nb)
+                    tl.store(DX_ptr + in_nb + 2, ndx2, mask=mask_nb)
+                    tl.store(DX_ptr + in_nb + 3, ndx3, mask=mask_nb)
                     dg0 += dgi0
                     dg1 += dgi1
                     dg2 += dgi2
