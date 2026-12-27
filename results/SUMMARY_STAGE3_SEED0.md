@@ -76,7 +76,7 @@ Max BPE length at `L=192`: `934 <= 1024`. Sanity floors at `L=96`: `UNIFORM = 0.
 
 ---
 
-## 5. Step-B `v1.2/v1.3` KL-Replay Closure Wave (`$3.26`, `7dd6978`, `s0`) — **PARTIAL PASS (Forgetting & NOOP Solved; `w_kl = 2.0` Over-Clamped Grokking)**
+## 5. Step-B `v1.2/v1.3` KL-Replay Closure Wave (`$3.26`, `7dd6978`, `s0`) — **HARD FAIL (`0/2` Unlock Gates Passed — Forgetting & NOOP Solved; `w_kl = 2.0` Over-Clamped Grokking)**
 
 - **Preregistrations:** [PREREG_STAGE3_STATEFUL_TRANSFER_v1.2.md](file:///Users/peterwei/wokshop/gauge-rope/PREREG_STAGE3_STATEFUL_TRANSFER_v1.2.md) + [PREREG_STAGE3_STATEFUL_TRANSFER_v1.3.md](file:///Users/peterwei/wokshop/gauge-rope/PREREG_STAGE3_STATEFUL_TRANSFER_v1.3.md)
 - **Raw Artifact:** [stage3_v12_step_b_polish_s0.json](file:///Users/peterwei/wokshop/gauge-rope/results/stage3_v12_step_b_polish_s0.json) (`6` parallel H100 jobs, `\$3.26`; cumulative Option-B Stage 2+3 Seed-0 spend: **`\$14.58`**).

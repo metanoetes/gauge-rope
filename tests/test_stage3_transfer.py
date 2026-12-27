@@ -18,10 +18,12 @@ from gauge_rope.stage3_transfer import (
     A5_STATE_TO_ID,
     A5_STATES,
     A5_TRANS,
+    ENG_LEDGER_MOVE_STRS,
     VALID_STAGE3_SUITES,
     build_stage3_token_bundle,
     compose_perm,
     compute_non_learned_sanity_floors,
+    extract_fineweb_distractor_clauses,
     generate_stage3_batch,
 )
 from modal_gauge_124m import build_124m_model
@@ -66,7 +68,7 @@ def test_stage3_bpe_token_budgets_zero_leakage_and_sanity_floors() -> None:
                     l_max=L,
                     rng=rng,
                     dict_k=dk,
-                    distractor_prob=0.12 if L <= 128 else 0.04,
+                    distractor_prob=0.12 if (suite == "english_a5_ledger" or L <= 128) else 0.04,
                     max_seq_len=1024,
                     device="cpu",
                 )
@@ -99,6 +101,31 @@ def test_stage3_bpe_token_budgets_zero_leakage_and_sanity_floors() -> None:
         else:
             assert abs(floors["uniform_in_context_chance"] - 0.20) < 1e-3
             assert floors["copy_init_acc"] < 0.30 and floors["last_move_unigram_acc"] < 0.30
+
+    # Verify every english_a5_ledger move is exact 2 tokens [' Verb', '.'] and distractor extractor bans all move tokens!
+    period_id = enc.encode_ordinary(".")[0]
+    ledger_verb_tids = set()
+    for mv in ENG_LEDGER_MOVE_STRS:
+        ids = enc.encode_ordinary(mv)
+        assert len(ids) == 2 and ids[1] == period_id, f"Expected 2-token [' Verb', '.'] for {mv!r}, got {ids}"
+        ledger_verb_tids.add(ids[0])
+    assert len(ledger_verb_tids) == 6
+
+    sample_prose = (
+        "Alpha. Twist quickly now. The river flows smoothly toward the valley. "
+        "Rotate one time. A bright lantern glows near the quiet cabin. "
+        "Flip the coin twice. Clouds drift above the quiet meadow. "
+        "Wait here forever. Children gather pebbles along the rocky shoreline. "
+        "Spin the wheel fast. Birds sing across the distant orchard. "
+        "Shift gears slowly. Boats glide gently across the calm harbor. "
+        + "Extra trailing padding words for slice window. " * 6
+    )
+    toks_prose = np.asarray(enc.encode_ordinary(sample_prose), dtype=np.uint16)
+    tr_d = extract_fineweb_distractor_clauses(toks_prose, enc, n_clauses=3, seed=1)
+    ev_d = extract_fineweb_distractor_clauses(toks_prose, enc, n_clauses=3, seed=2, exclude_clauses=set(tr_d))
+    assert len(tr_d) == 3 and len(ev_d) >= 1 and set(tr_d).isdisjoint(set(ev_d))
+    for cl in (*tr_d, *ev_d):
+        assert ledger_verb_tids.isdisjoint(set(cl)), f"Move verb token leaked into distractor: {enc.decode(list(cl))!r}"
 
     # Verify pure-lookup NOOP-only control always keeps state 0 for BOTH py_a5_dict and english_a5_ledger!
     for s_noop in ("py_a5_dict", "english_a5_ledger"):
@@ -149,19 +176,23 @@ def test_stage3_mini_sft_and_i2b_knockout_end_to_end_cpu() -> None:
             train_py_mm=fake_lm,
             val_fw_mm=None,
             py_precomp=None,
-            steps=2,
-            lr_max=6e-5,
+            steps=4,
+            lr_max=1.2e-4,
             sft_batch_size=4,
             lm_batch_size=2,
-            lm_replay_weight=2.0,
+            lm_replay_weight=0.25,
             replay_mode="kl",
             ref_model=ref_m,
-            weight_decay=0.0,
+            weight_decay=0.01,
             noop_episode_prob=0.10,
+            lm_py_frac=0.50,
+            kl_ramp_start_step=2,
+            kl_weight_end=1.60,
             l_train_min=4,
             l_train_max=8,
             eval_lengths=(8, 16),
             eval_every=2,
+            extra_eval_steps=(3,),
             n_eval_mid=4,
             n_eval_final=4,
             device="cpu",
@@ -170,8 +201,12 @@ def test_stage3_mini_sft_and_i2b_knockout_end_to_end_cpu() -> None:
         )
         assert "L8" in res["final_eval"] and "L16" in res["final_eval"]
         assert 0.0 <= res["final_eval"]["L16"]["final_acc"] <= 1.0
-        # KL at step 1 starts at exact 0.0, so 2-step average KL is tiny (< 1e-2)
-        assert res["training_curve"][-1]["train_lm_loss"] < 0.05
+        # Verify linear KL ramp + separate FW/Py KL logging + extra_eval_steps=(3,)
+        assert [row["step"] for row in res["training_curve"]] == [2, 3, 4]
+        assert abs(res["training_curve"][0]["w_kl"] - 0.25) < 1e-4
+        assert abs(res["training_curve"][-1]["w_kl"] - 1.60) < 1e-4
+        assert "train_fw_kl" in res["training_curve"][0] and "train_py_kl" in res["training_curve"][0]
+        assert res["training_curve"][0]["train_lm_loss"] < 0.05
         if arm == "split_pure_so3_dekker_60_4":
             assert res["knockout_I2b"] is not None
             assert "L16" in res["knockout_I2b"]["I2b_rank1_normpres"]

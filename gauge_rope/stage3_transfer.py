@@ -115,14 +115,14 @@ ENG_MOVE_STRS: Tuple[str, ...] = (
     " Wait.",          # 5: identity NOOP
 )
 
-# Concise natural-English narrative A_5 moves for `english_a5_ledger` (<= 4 tokens -> K=32 + L=192 + FineWeb distractors <= 1024!)
+# Concise natural-English single-verb A_5 moves for `english_a5_ledger` (exact 2 tokens [' Verb', '.'] -> K=32 + L=192 + FineWeb distractors <= 1024!)
 ENG_LEDGER_MOVE_STRS: Tuple[str, ...] = (
-    " Rotate one.",    # 0: (0 1 2)
-    " Rotate two.",    # 1: (1 2 3)
-    " Rotate three.",  # 2: (2 3 4)
-    " Cycle left.",    # 3: (0 1 2 3 4)
-    " Cycle right.",   # 4: (4 3 2 1 0)
-    " Wait.",          # 5: identity NOOP
+    " Twist.",  # 0: (0 1 2)
+    " Flip.",   # 1: (1 2 3)
+    " Spin.",   # 2: (2 3 4)
+    " Turn.",   # 3: (0 1 2 3 4)
+    " Shift.",  # 4: (4 3 2 1 0)
+    " Wait.",   # 5: identity NOOP
 )
 
 # Short natural-English distractor clauses (neutral prose; zero overlap with entity names or item words!)
@@ -556,18 +556,46 @@ def extract_fineweb_distractor_clauses(
     min_toks: int = 5,
     max_toks: int = 12,
     seed: int = 31415,
+    exclude_clauses: Optional[set] = None,
 ) -> List[Tuple[int, ...]]:
-    """Extract clean short natural-English clauses from FineWeb-Edu that contain zero A_5 entity/item tokens."""
+    """Extract clean short natural-English clauses from FineWeb-Edu strictly disjoint from all A_5 move/state/item tokens."""
     forbidden_words = {
-        "alice", "bob", "carol", "dave", "eve", "shift", "cycle", "wait", "rotate", "code",
+        "alice", "bob", "carol", "dave", "eve",
+        "code", "one", "two", "three", "left", "right",
+        "rotate", "rotates", "rotated", "rotating",
+        "cycle", "cycles", "cycled", "cycling",
+        "twist", "twists", "twisted", "twisting",
+        "flip", "flips", "flipped", "flipping",
+        "spin", "spins", "spun", "spinning",
+        "turn", "turns", "turned", "turning",
+        "shift", "shifts", "shifted", "shifting",
+        "wait", "waits", "waited", "waiting",
         *[w.lower() for w in A5_STATE_WORDS],
         *[w.lower() for w in VALUE_POOL_WORDS],
     }
+    # Also enforce exact BPE token-ID disjointness for all non-period move/state/value tokens
+    period_id = enc.encode_ordinary(".")[0]
+    forbidden_tids = set()
+    for m_str in (*ENG_LEDGER_MOVE_STRS, *ENG_MOVE_STRS):
+        for tid in enc.encode_ordinary(m_str):
+            if tid != period_id:
+                forbidden_tids.add(tid)
+        for tid in enc.encode_ordinary(m_str.lower()):
+            if tid != period_id:
+                forbidden_tids.add(tid)
+    for w in (*A5_STATE_WORDS, *VALUE_POOL_WORDS):
+        for prefix in (" ", ""):
+            for form in (w, w.capitalize()):
+                ids_w = enc.encode_ordinary(prefix + form)
+                if len(ids_w) == 1:
+                    forbidden_tids.add(ids_w[0])
+
+    seen_clauses: set = set(exclude_clauses) if exclude_clauses is not None else set()
     rng = np.random.default_rng(seed)
     clauses: List[Tuple[int, ...]] = []
     max_start = max(1, len(val_tokens) - 64)
     attempts = 0
-    while len(clauses) < n_clauses and attempts < n_clauses * 40:
+    while len(clauses) < n_clauses and attempts < n_clauses * 80:
         attempts += 1
         st = int(rng.integers(0, max_start))
         chunk = enc.decode(val_tokens[st : st + 48].tolist())
@@ -583,10 +611,17 @@ def extract_fineweb_distractor_clauses(
             continue
         clause_str = " " + sent + "."
         ids = enc.encode_ordinary(clause_str)
-        if min_toks <= len(ids) <= max_toks:
-            # Verify no BPE merge when preceded by '.'
-            if enc.encode_ordinary("." + clause_str) == enc.encode_ordinary(".") + ids:
-                clauses.append(tuple(ids))
+        if not (min_toks <= len(ids) <= max_toks):
+            continue
+        if any(tid in forbidden_tids for tid in ids):
+            continue
+        tup = tuple(ids)
+        if tup in seen_clauses:
+            continue
+        # Verify no BPE merge when preceded by '.'
+        if enc.encode_ordinary("." + clause_str) == enc.encode_ordinary(".") + ids:
+            seen_clauses.add(tup)
+            clauses.append(tup)
     return clauses
 
 
