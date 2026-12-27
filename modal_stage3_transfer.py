@@ -731,6 +731,7 @@ if HAS_MODAL:
     def main(
         mode: str = "lr-sweep",
         seed: int = 0,
+        seeds: str = "",
         steps: int = 2000,
         arm_lrs: str = "",
         suites: str = "py_a5_dict,english_a5",
@@ -741,6 +742,67 @@ if HAS_MODAL:
     ) -> None:
         out_dir = _REPO_DIR / "results"
         out_dir.mkdir(parents=True, exist_ok=True)
+
+        if mode in ("wave-4b2", "wave-4b3"):
+            # Wave 4B-2 / 4B-3 Confirmatory Held-Out Seeds (100% Untouched v1.4!)
+            seed_list = [int(s.strip()) for s in seeds.split(",") if s.strip()] if seeds else [1, 2]
+            lr_v14 = 1.2e-4
+            steps_v14 = int(steps) if steps > 0 else 3000
+            jobs_w: List[Tuple[Any, ...]] = []
+            if mode == "wave-4b2":
+                # 8 jobs (~$4.61): py_a5_dict all 3 arms x seeds + english_a5_ledger v2 SO(3)-only x seeds
+                for s in seed_list:
+                    for arm in STAGE3_ARMS:
+                        jobs_w.append(
+                            (arm, "py_a5_dict", lr_v14, s, steps_v14, False, 0.15, 0.25, 8, "kl", 0.01, 0.05, 0.50, 1600, 1.60, (1600,))
+                        )
+                    jobs_w.append(
+                        ("split_pure_so3_dekker_60_4", "english_a5_ledger", lr_v14, s, steps_v14, False, 0.15, 0.25, 8, "kl", 0.01, 0.05, 0.50, 1600, 1.60, (1600,))
+                    )
+            else:
+                # Conditional Wave 4B-3 (4 jobs, ~$2.13): english_a5_ledger v2 Twin + RoPE x seeds
+                for s in seed_list:
+                    for arm in ("split_abelian_twin_dekker_60_4", "standard_rope_124m"):
+                        jobs_w.append(
+                            (arm, "english_a5_ledger", lr_v14, s, steps_v14, False, 0.15, 0.25, 8, "kl", 0.01, 0.05, 0.50, 1600, 1.60, (1600,))
+                        )
+            seed_tag = "_".join(str(s) for s in seed_list)
+            print(
+                f"Launching {len(jobs_w)} parallel Stage 3 v1.4 {mode} jobs (seeds={seed_list}, untouched v1.4: "
+                f"lr={lr_v14:.1e}, w_kl=0.25->1.60 @1600, 50/50 FW/Py, wd=0.01, noop=0.05)...",
+                flush=True,
+            )
+            results = list(run_stage3_transfer_job.starmap(jobs_w))
+            out_p = out_dir / f"stage3_v14_{mode.replace('-', '_')}_s{seed_tag}.json"
+            out_p.write_text(json.dumps(results, indent=2))
+            print(f"\n=== Stage 3 v1.4 {mode} Summary (Unrestricted 50k-Vocab Top-1) ===")
+            total_usd = 0.0
+            for r in results:
+                fe = r["final_eval"]
+                k32 = r["extra_eval"].get("dict_K32_ood", {})
+                ko = r["knockout_I2b"]["I2b_rank1_normpres"] if r["knockout_I2b"] else None
+                ko_s = f" | I2b(16/96/128)={ko['L16']['final_acc']:.3f}/{ko['L96']['final_acc']:.3f}/{ko['L128']['final_acc']:.3f}" if ko else ""
+                np_b = r["extra_eval"].get("pure_lookup_noop_only", {})
+                np_k = r["knockout_I2b"]["I2b_pure_lookup_noop_only"] if (r["knockout_I2b"] and r["knockout_I2b"].get("I2b_pure_lookup_noop_only")) else None
+                np_s = (
+                    f" | NOOP(16/96/128)={np_b['L16']['final_acc']:.3f}/{np_b['L96']['final_acc']:.3f}/{np_b['L128']['final_acc']:.3f}"
+                    if np_b
+                    else ""
+                )
+                if np_k:
+                    np_s += f"->I2b({np_k['L16']['final_acc']:.3f}/{np_k['L96']['final_acc']:.3f}/{np_k['L128']['final_acc']:.3f})"
+                k32_s = f" | K32(96/192)={k32['L96']['final_acc']:.3f}/{k32['L192']['final_acc']:.3f}" if k32 else ""
+                dfw = r["forgetting_audit"]["delta_fw_nats"]
+                dpy = r["forgetting_audit"]["delta_py_nats"]
+                total_usd += r["est_usd"]
+                print(
+                    f"  [s{r['seed']}] {r['suite']:17s} | {r['arm']:30s} | "
+                    f"L16={fe['L16']['final_acc']:.3f} L64={fe['L64']['final_acc']:.3f} "
+                    f"L96={fe['L96']['final_acc']:.3f} L128={fe['L128']['final_acc']:.3f} L192={fe['L192']['final_acc']:.3f}"
+                    f"{k32_s}{ko_s}{np_s} | dFW/Py={dfw:+.4f}/{dpy:+.4f} (${r['est_usd']:.2f})"
+                )
+            print(f"Total {mode} H100 cost: ${total_usd:.2f} | Saved -> {out_p}")
+            return
 
         if mode == "wave-4a-controls":
             # Wave 4A Seed-0 v1.4 Controls (6 parallel H100 jobs, ~$2.66):
@@ -961,4 +1023,4 @@ if HAS_MODAL:
             print(f"Total Phase 3.2 H100 cost: ${total_usd:.2f} | Saved -> {out_p}")
             return
 
-        raise ValueError(f"Unknown mode {mode!r}; expected 'lr-sweep', 'full-poc', 'step-b-polish', 'step-c-diag', or 'wave-4a-controls'")
+        raise ValueError(f"Unknown mode {mode!r}; expected 'lr-sweep', 'full-poc', 'step-b-polish', 'step-c-diag', 'wave-4a-controls', 'wave-4b2', or 'wave-4b3'")

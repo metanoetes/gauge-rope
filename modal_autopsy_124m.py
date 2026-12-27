@@ -1778,7 +1778,34 @@ if HAS_MODAL:
         ckpt_path: str = DEFAULT_CKPT_PATH,
         vol_result_path: str = DEFAULT_VOL_RESULT_PATH,
         local_result_path: str = "",
+        seeds: str = "",
+        arm: str = "split_pure_so3_dekker_60_4",
+        mix_tag: str = "_py15",
+        steps: int = 7630,
     ) -> None:
+        if seeds:
+            seed_list = [int(s.strip()) for s in seeds.split(",") if s.strip()]
+            jobs = [
+                (
+                    f"/cache/gauge_checkpoints/{arm}_124m{mix_tag}_{steps}steps_s{s}.pt",
+                    f"/cache/gauge_results/autopsy_{arm}_124m{mix_tag}_s{s}.json",
+                )
+                for s in seed_list
+            ]
+            print(f"Launching {len(jobs)} parallel Stage-2 Causal SO(3) Autopsy jobs for seeds={seed_list}...", flush=True)
+            results = list(run_autopsy_124m_h100.starmap(jobs))
+            total_usd = 0.0
+            for s, res in zip(seed_list, results):
+                out_local = _REPO_DIR / "results" / f"autopsy_{arm}_124m{mix_tag}_s{s}.json"
+                out_local.parent.mkdir(parents=True, exist_ok=True)
+                out_local.write_text(json.dumps(res, indent=2))
+                total_usd += float(res["meta"]["est_usd"])
+                print(
+                    f"  [Autopsy s{s}] Saved -> {out_local} | wall={res['meta']['total_wall_sec']:.1f}s (${res['meta']['est_usd']:.2f})"
+                )
+            print(f"Total multi-seed Autopsy H100 cost: ${total_usd:.2f}")
+            return
+
         res = run_autopsy_124m_h100.remote(ckpt_path=ckpt_path, vol_result_path=vol_result_path)
         out_local = Path(local_result_path) if local_result_path else DEFAULT_LOCAL_RESULT_PATH
         out_local.parent.mkdir(parents=True, exist_ok=True)
