@@ -72,4 +72,32 @@ Max BPE length at `L=192`: `934 <= 1024`. Sanity floors at `L=96`: `UNIFORM = 0.
 | **`S3-G1a` (`Suite 3A`)** | `SO(3) >= +35 pp` vs Twin & RoPE at `L=96, 128, 192` on `py_a5_pure` AND `py_a5_dict` | **`py_a5_pure` (`3e-4, w=0.25`): `+91.4 / +86.7 / +46.5 pp`** (`1e-4, w=1.0`: `L192 = 0.113` drift); **`py_a5_dict` (`1.2e-4, w=1.0`): `+90.6 / +89.9 / +85.2 pp`** (`K=32`: **`+92.6 / +94.5 / +78.5 pp`**) | **PASS (`py_a5_dict` & `3e-4 pure`)** |
 | **`S3-G1b` (`Suite 3B`)** | `SO(3) >= +35 pp` on `english_a5` (1-slot quotient) | Null (`0.203` vs `0.195 / 0.184`; Schur's Lemma `A_4` centroid collapse) | **FAIL (fixed by `english_a5_ledger` in v1.2)** |
 | **`S3-G2` (`I2b` KO)** | `I2b_rank1_normpres` collapses `L>=96` by `>= 40 pp` (sparing pure lookup) | **`py_a5_pure`: `-92.6 / -86.3 pp`**; **`py_a5_dict`: `-91.8 / -90.3 pp`**; `L16 pass`-only lookup **`0.992 → 0.965`** (`L96/128` drifted due to 0% pure-`pass` training) | **PASS (`L16` dissociation; `L96/128` fixed in v1.2)** |
-| **`S3-G3` (Forgetting)** | `Δ FW <= +0.05` and `Δ Py <= +0.05` post-SFT | `py_a5_pure (3e-4, w=0.25)`: `+0.314 / +0.210`; `(1e-4, w=1.0)`: `+0.103 / +0.063`; `py_a5_dict (1.2e-4, w=1.0)`: `+0.144 / +0.115` (all 3 arms identical; noisy 1-hot CE replay) | **MISS (fixed by frozen-KL replay in v1.2)** |
+| **`S3-G3` (Forgetting)** | `Δ FW <= +0.05` and `Δ Py <= +0.05` post-SFT | `py_a5_pure (3e-4, w=0.25)`: `+0.314 / +0.210`; `(1e-4, w=1.0)`: `+0.103 / +0.063`; `py_a5_dict (1.2e-4, w=1.0)`: `+0.144 / +0.115` (all 3 arms identical; noisy 1-hot CE replay) | **MISS (see Section 5 Step-B KL wave)** |
+
+---
+
+## 5. Step-B `v1.2/v1.3` KL-Replay Closure Wave (`$3.26`, `7dd6978`, `s0`) — **PARTIAL PASS (Forgetting & NOOP Solved; `w_kl = 2.0` Over-Clamped Grokking)**
+
+- **Preregistrations:** [PREREG_STAGE3_STATEFUL_TRANSFER_v1.2.md](file:///Users/peterwei/wokshop/gauge-rope/PREREG_STAGE3_STATEFUL_TRANSFER_v1.2.md) + [PREREG_STAGE3_STATEFUL_TRANSFER_v1.3.md](file:///Users/peterwei/wokshop/gauge-rope/PREREG_STAGE3_STATEFUL_TRANSFER_v1.3.md)
+- **Raw Artifact:** [stage3_v12_step_b_polish_s0.json](file:///Users/peterwei/wokshop/gauge-rope/results/stage3_v12_step_b_polish_s0.json) (`6` parallel H100 jobs, `\$3.26`; cumulative Option-B Stage 2+3 Seed-0 spend: **`\$14.58`**).
+- **Protocol (100% symmetric across all `3` arms × `2` suites):** Frozen `fp32` Stage-2 KL trust-region replay (`w_kl = 2.0`, `B_lm = 8`, `85% FW / 15% Py`), `lr_max = 1e-4`, `wd = 0.0`, `noop_episode_prob = 0.05`, `3,000` steps.
+
+| Suite (`s0`, `3000` steps) | Arm (`124M`) | `L=16` (ID) | `L=32` | `L=64` | `L=96` | `L=128` | `L=192` | `I2b` KO (`L16 / L96`) | `NOOP` `L16/L96/L128` (`Base → I2b`) | **`Δ FW / Py` NLL** |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`py_a5_dict`** | **`split_pure_so3`** | `0.965` | `0.430` | `0.074` | `0.051` | `0.062` | `0.055` | `0.320 / 0.043` | **`1.000/1.000/1.000 → 1.000/1.000/1.000`** | **`+0.0233 / +0.0424`** |
+| **`py_a5_dict`** | **`split_abelian_twin`** | `0.902` | `0.227` | `0.047` | `0.047` | `0.047` | `0.043` | — | `1.000/1.000/1.000` | **`+0.0247 / +0.0396`** |
+| **`py_a5_dict`** | **`standard_rope_124m`** | **`0.731`** | `0.062` | `0.066` | `0.047` | `0.070` | `0.062` | — | `1.000/0.000/0.000` *(fails OOD!)* | **`+0.0254 / +0.0442`** |
+| **`english_a5_ledger`** | **`split_pure_so3`** | `0.148` | `0.070` | `0.074` | `0.066` | `0.074` | `0.094` | `0.145 / 0.070` | **`1.000/1.000/1.000 → 1.000/1.000/1.000`** | **`+0.0277 / +0.0287`** |
+| **`english_a5_ledger`** | **`split_abelian_twin`** | `0.043` | `0.047` | `0.062` | `0.051` | `0.066` | `0.047` | — | `1.000/1.000/1.000` | **`+0.0248 / +0.0250`** |
+| **`english_a5_ledger`** | **`standard_rope_124m`** | `0.082` | `0.059` | `0.059` | `0.043` | `0.047` | `0.059` | — | `1.000/1.000/0.973` | **`+0.0239 / +0.0231`** |
+
+### Exact Forensic Diagnosis of Step B (What Passed vs. What Failed the `v1.2/v1.3` Unlock Gate)
+
+1. **THREE Things Passed Cleanly:**
+   - **`S3-G3` (Zero-Variance Frozen-KL Forgetting) CRUSHED on all `6/6` runs:** `ΔFW = +0.0233 to +0.0277`, `ΔPy = +0.0231 to +0.0442` — every run cleared `<= +0.05` with `2×` FineWeb headroom!
+   - **Pure-NOOP Double Dissociation (`L = 16 / 96 / 128`) CRUSHED:** `5%` pure-NOOP training lifted `SO(3)` to **`1.000 / 1.000 / 1.000`** baseline AND **`1.000 / 1.000 / 1.000`** under `I2b_rank1_normpres` (whereas `standard_rope` collapsed to `1.000 / 0.000 / 0.000` on `py_a5_dict`).
+   - **RoPE ID Convergence on `py_a5_dict` Resolved:** `standard_rope_124m` reached `L16 = 0.731` (vs. `0.148` under noisy CE replay) while still collapsing to `0.047` at `L96`.
+2. **TWO Things Failed the `v1.2/v1.3` Unlock Gate (Exact Root Causes Identified):**
+   - **Root Cause A (`py_a5_dict` `SO(3)` half-grokked: `L16 = 0.965, L32 = 0.430, L64 = 0.074, L96 = 0.051`):** Flat `w_kl = 2.0` from step 1 clamped `KL <= 0.0386` transiently (`ΔFW = +0.0233`, less than half the `+0.05` budget) and pinned the high-Fisher `SO(3)` heads (`rank23_energy = 0.1853, eff_rank = 1.7556` vs. `0.2155 / 1.8508` in Phase 3.2's `L96 = 0.988` solution!), preventing `axis_proj` from crossing the grokking saddle into exact $A_5$ holonomy before LR decayed (`sft_loss = 0.0493` vs. `0.0038` in Phase 3.2; `I2b` dropped `L16` from `0.965 -> 0.320`, confirming a half-grokked hybrid of `SO(3)` and MLP shortcut). Note also `ΔPy` was `1.82×` larger than `ΔFW` (`+0.0424` vs. `+0.0233`) because the KL batch used `85/15` FW/Py instead of `50/50` FW/Py.
+   - **Root Cause B (`english_a5_ledger` stalled ALL 3 arms on ID `L16`: `0.148 / 0.043 / 0.082`):** `tiktoken` splits `" Rotate one." / " Rotate two." / " Rotate three."` into **4 tokens `[' Rot', 'ate', ' one'/' two'/' three', '.']`** and `" Cycle left." / " Cycle right."` into **3 tokens**, sharing prefixes (`' Rot'+'ate'`, `' Cycle'`) and using ultra-high-frequency FineWeb tokens (`' one'`, `' two'`, `' three'`, `' left'`, `' right'`, `'.'`) locked down by `w_kl = 2.0` while also colliding with `'.'`-terminated FineWeb distractors — whereas `py_a5_dict` uses 6 distinct single-token verbs (`step`, `roll`, `turn`, `spin`, `rot`, `pass`), as do single-verb English prose commands (`" Twist."`, `" Flip."`, `" Spin."`, `" Turn."`, `" Shift."`, `" Wait."`, each `2` tokens `[' Verb', '.']`).
+
