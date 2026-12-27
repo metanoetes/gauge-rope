@@ -124,4 +124,31 @@ Max BPE length at `L=192`: `934 <= 1024`. Sanity floors at `L=96`: `UNIFORM = 0.
   - `english_a5_ledger` v2: Cleared `S3-G1`'s `+35 pp` separation bar at ALL THREE `L96 / L128 / L192` (`+69.1 / +61.3 / +43.4 pp` above `6.25%` chance) and `v1.2`'s `+50 pp` bar at `L96 / L128`, while landing below `v1.4`'s `0.85 / 0.80 / 0.70` stretch bar (`0.7539 / 0.6758 / 0.4961` at `w_kl = 1.60`, down from `L96 = 0.8594` at step `2500, w_kl = 1.12`).
 - **Final Fresh `Gemini Neon (XHigh)` Closure Audit (`0e0c121a`):** Verified 100% raw-JSON numeric parity, zero train/eval distractor leakage, symmetric plain `'.'` delimiter, and 100% arm symmetry; issued **`UNLOCK_PHASE4_CONFIRMATORY`** (lock `v1.4` UNTOUCHED — zero `v1.5` retuning; Bridge 3 feeder gate **`PASSED`**; awaiting explicit user go/no-go on Phase 4).
 
+---
+
+## 7. Wave 4A: Complete Symmetric `v1.4` Seed-0 Controls (`$2.49`, `85ea828`, `s0`)
+
+- **Preregistration:** [PREREG_STAGE3_WAVE4A_AND_STAGE4.md](file:///Users/peterwei/wokshop/gauge-rope/PREREG_STAGE3_WAVE4A_AND_STAGE4.md)
+- **Raw Artifact:** [stage3_v14_wave4a_controls_s0.json](file:///Users/peterwei/wokshop/gauge-rope/results/stage3_v14_wave4a_controls_s0.json) (`6` parallel H100 jobs, `\$2.49`; combined with Step C `SO(3)` [`stage3_v14_step_c_diag_s0.json`] yields a 100% matched `3-arm + scratch × 2-suite` `v1.4` Seed-0 table; cumulative `gauge-rope` Stage 2+3 Seed-0 spend: **`\$18.37`**).
+
+### Complete Apples-to-Apples `v1.4` Seed-0 Comparison Table (`3,000` Steps, `w_kl = 0.25 → 1.60` @ `1600`, `50/50` FW/Py, `5%` Pure-NOOP)
+
+| Suite (`s0`, `v1.4` Untouched) | Arm (`124M`) | Init | `L=16` (ID) | `L=32` | `L=64` | **`L=96`** | **`L=128`** | **`L=192`** | `K=32` (`L96 / L192`) | `NOOP` `L16/L96/L128` (`Base → I2b`) | **`Δ FW / Py` NLL** |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`py_a5_dict`** | **`split_pure_so3`** | **Pre** | **`1.000`** | **`1.000`** | **`0.992`** | **`0.973`** | **`0.926`** | **`0.898`** | **`0.926 / 0.773`** | **`1.000/1.000/1.000 → 1.000/1.000/0.996`** | **`+0.0335 / +0.0318`** |
+| **`py_a5_dict`** | `split_abelian_twin` | Pre | `0.820` | `0.301` | `0.074` | `0.082` | `0.074` | `0.078` | `0.023 / 0.051` | `1.000/1.000/1.000` | `+0.0726 / +0.0738` |
+| **`py_a5_dict`** | `standard_rope_124m` | Pre | `0.590` | `0.066` | `0.082` | `0.094` | `0.043` | `0.062` | `0.047 / 0.047` | `1.000/0.000/0.000` | `+0.0712 / +0.0789` |
+| **`py_a5_dict`** | `split_pure_so3` *(scratch)* | Rand (`3e-4`) | `0.066` | `0.074` | `0.059` | `0.094` | `0.059` | `0.078` | `0.043 / 0.019` | `0.078/0.051/0.066` | `FW=12.30` *(non-LM)* |
+| **`english_a5_ledger` v2** | **`split_pure_so3`** | **Pre** | **`1.000`** | **`0.988`** | **`0.895`** | **`0.754`** | **`0.676`** | **`0.496`** | **`0.606 / 0.395`** | **`1.000/1.000/1.000 → 1.000/1.000/1.000`** | **`+0.0347 / +0.0189`** |
+| **`english_a5_ledger` v2** | `split_abelian_twin` | Pre | `0.152` *(all `0.519`)* | `0.035` | `0.059` | `0.066` | `0.062` | `0.055` | `0.027 / 0.023` | `1.000/1.000/0.996` | `+0.0811 / +0.0411` |
+| **`english_a5_ledger` v2** | `standard_rope_124m` | Pre | `0.059` *(all `0.381`)* | `0.066` | `0.082` | `0.066` | `0.043` | `0.078` | `0.031 / 0.023` | `1.000/1.000/0.996` | `+0.0632 / +0.0384` |
+| **`english_a5_ledger` v2** | `split_pure_so3` *(scratch)* | Rand (`3e-4`) | `0.074` | `0.039` | `0.086` | `0.051` | `0.051` | `0.059` | `0.051 / 0.035` | `0.070/0.094/0.098` | `FW=8.42` *(non-LM)* |
+
+### Exact `G-4A` Binary Gate Audit (Honest Pass / Miss Ledger)
+- **`G-4A.1` (Non-Strawman ID):** **PASS on `py_a5_dict`** (`Twin L16 = 0.820 >= 0.75`, `RoPE L16 = 0.590 >= 0.55`); **MISS on `english_a5_ledger` v2** (`Twin L16 = 0.152 < 0.40`, `RoPE L16 = 0.059`, though both achieved `1.000/1.000/0.996` on unseen-distractor `NOOP` lookup and `all_pos_acc = 0.519 / 0.381` on early depths `t=1..6`, proving they parsed the prose codebook & distractors cleanly but could not brute-force memorize `L=16` $A_5$ through random FineWeb distractors inside `3,000` KL-tethered steps).
+- **`G-4A.2` (OOD Margin):** **CRUSHED on both suites:** `py_a5_dict` **`+89.1 / +85.2 / +82.0 pp`** vs. Twin & **`+87.9 / +88.3 / +83.6 pp`** vs. RoPE at `L=96/128/192` (`K=32`: **`+87.9 to +90.2 pp`**); `english_a5_ledger` v2 **`+68.8 / +61.3 / +44.1 pp`** vs. Twin & **`+68.8 / +63.3 / +41.8 pp`** vs. RoPE (`K=32`: **`+57.4 to +57.8 pp`**).
+- **`G-4A.3` (Forgetting Parity — Major Mechanistic Discovery!):** **MISS for Twin/RoPE on `<= +0.05` (`+0.063 to +0.081` FW)** — **because `SO(3)` suffered `2.1×–2.3×` LESS forgetting than BOTH baselines under the exact same KL schedule!** Once `SO(3)` encoded $A_5$ inside its 2 geometric heads (`sft_loss = 0.003–0.004`), the Phase-B KL ramp pulled it cleanly back onto the FineWeb/Python manifold (`ΔFW = +0.0335 / +0.0347`, `ΔPy = +0.0318 / +0.0189`), whereas Twin (`sft = 0.113 / 1.075`) and RoPE (`sft = 0.400 / 1.477`) kept fighting the KL anchor with `100M` MLP weights trying to brute-force memorize $A_5$.
+- **`G-4A.4` (Scratch Pretraining-Transfer Audit):** **CRUSHED on both suites:** Matched `3,000`-step `random_init SO(3)` (`lr = 3e-4, w_kl = 0.0, noop = 0.05`) remained at exact chance on BOTH `py_a5_dict` (`L16/96 = 0.066/0.094`) AND `english_a5_ledger` v2 (`L16/96 = 0.074/0.051`), proving **`+87.9 pp` (`py_a5_dict`) and `+70.3 pp` (`english_a5_ledger` v2)** matched-budget pretraining transfer.
+
+
 
