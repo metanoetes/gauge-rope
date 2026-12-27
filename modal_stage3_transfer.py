@@ -742,6 +742,57 @@ if HAS_MODAL:
         out_dir = _REPO_DIR / "results"
         out_dir.mkdir(parents=True, exist_ok=True)
 
+        if mode == "wave-4a-controls":
+            # Wave 4A Seed-0 v1.4 Controls (6 parallel H100 jobs, ~$2.66):
+            # 4 untouched v1.4 Twin/RoPE controls + 2 matched 3,000-step random_init SO(3) (lr=3e-4, w_kl=0, noop=0.05)
+            lr_pre = 1.2e-4
+            lr_rand = 3e-4
+            steps_4a = int(steps) if steps > 0 else 3000
+            jobs_4a: List[Tuple[Any, ...]] = []
+            for suite_name in ("py_a5_dict", "english_a5_ledger"):
+                for arm in ("split_abelian_twin_dekker_60_4", "standard_rope_124m"):
+                    jobs_4a.append(
+                        (arm, suite_name, lr_pre, seed, steps_4a, False, 0.15, 0.25, 8, "kl", 0.01, 0.05, 0.50, 1600, 1.60, (1600,))
+                    )
+                jobs_4a.append(
+                    ("split_pure_so3_dekker_60_4", suite_name, lr_rand, seed, steps_4a, True, 0.15, 0.0, 0, "ce", 0.01, 0.05, 0.50, 0, None, (1600,))
+                )
+            print(
+                f"Launching {len(jobs_4a)} parallel Wave 4A Seed-0 v1.4 control jobs "
+                f"(Twin/RoPE untouched v1.4 + 3000-step random_init SO(3) @ lr={lr_rand:.1e})...",
+                flush=True,
+            )
+            results = list(run_stage3_transfer_job.starmap(jobs_4a))
+            out_p = out_dir / f"stage3_v14_wave4a_controls_s{seed}.json"
+            out_p.write_text(json.dumps(results, indent=2))
+            print("\n=== Stage 3 v1.4 Wave 4A Seed-0 Controls Summary (Unrestricted 50k-Vocab Top-1) ===")
+            total_usd = 0.0
+            for r in results:
+                fe = r["final_eval"]
+                k32 = r["extra_eval"].get("dict_K32_ood", {})
+                ko = r["knockout_I2b"]["I2b_rank1_normpres"] if r["knockout_I2b"] else None
+                ko_s = f" | I2b(16/96/128)={ko['L16']['final_acc']:.3f}/{ko['L96']['final_acc']:.3f}/{ko['L128']['final_acc']:.3f}" if ko else ""
+                np_b = r["extra_eval"].get("pure_lookup_noop_only", {})
+                np_s = (
+                    f" | NOOP(16/96/128)={np_b['L16']['final_acc']:.3f}/{np_b['L96']['final_acc']:.3f}/{np_b['L128']['final_acc']:.3f}"
+                    if np_b
+                    else ""
+                )
+                k32_s = f" | K32(96/192)={k32['L96']['final_acc']:.3f}/{k32['L192']['final_acc']:.3f}" if k32 else ""
+                tag = "rand" if r["from_random_init"] else "pre "
+                dfw = r["forgetting_audit"]["delta_fw_nats"]
+                dpy = r["forgetting_audit"]["delta_py_nats"]
+                dfw_s = f"{dfw:+.4f}/{dpy:+.4f}" if (dfw is not None and dpy is not None) else "n/a"
+                total_usd += r["est_usd"]
+                print(
+                    f"  [{tag}] {r['suite']:17s} | {r['arm']:30s} | "
+                    f"L16={fe['L16']['final_acc']:.3f} L64={fe['L64']['final_acc']:.3f} "
+                    f"L96={fe['L96']['final_acc']:.3f} L128={fe['L128']['final_acc']:.3f} L192={fe['L192']['final_acc']:.3f}"
+                    f"{k32_s}{ko_s}{np_s} | dFW/Py={dfw_s} (${r['est_usd']:.2f})"
+                )
+            print(f"Total Wave 4A H100 cost: ${total_usd:.2f} | Saved -> {out_p}")
+            return
+
         if mode == "step-c-diag":
             # Stage 3 v1.4 Hard-Capped 2-Job SO(3) Diagnostic Probe (~$1.05-$1.20):
             # Linear KL consolidation ramp (0.25 -> 1.60 from step 1601..3000), 50/50 FW/Py, lr=1.2e-4, wd=0.01, 5% NOOP
@@ -910,4 +961,4 @@ if HAS_MODAL:
             print(f"Total Phase 3.2 H100 cost: ${total_usd:.2f} | Saved -> {out_p}")
             return
 
-        raise ValueError(f"Unknown mode {mode!r}; expected 'lr-sweep', 'full-poc', 'step-b-polish', or 'step-c-diag'")
+        raise ValueError(f"Unknown mode {mode!r}; expected 'lr-sweep', 'full-poc', 'step-b-polish', 'step-c-diag', or 'wave-4a-controls'")
