@@ -120,8 +120,8 @@ Max BPE length at `L=192`: `934 <= 1024`. Sanity floors at `L=96`: `UNIFORM = 0.
 - **Forgetting (`S3-G3`, `<= +0.05`):** **CRUSHED** on both suites (`+0.0335 / +0.0318` on `py_a5_dict`, `+0.0347 / +0.0189` on `english_a5_ledger` v2).
 - **Surgical Causal Double Dissociation (`S3-G2`):** **CRUSHED** on both suites at **every length including ID `L=16` and OOD `L=128`**: active `py_a5_dict` (`-94.9 / -90.2 / -87.5 pp`) and `english_a5_ledger` v2 (`-93.4 / -68.0 / -59.0 pp`) collapsed straight to `1/16 = 6.25%` chance while pure-NOOP lookup held **`1.000/1.000/1.000 → 1.000/1.000/0.996`** (`py_a5_dict`) and **`1.000/1.000/1.000 → 1.000/1.000/1.000`** (`english_a5_ledger` v2, WITH unseen FineWeb distractors!).
 - **Strict `v1.4` OOD Accuracy Thresholds (Honest Note):**
-  - `py_a5_dict`: Cleared `L96` (`0.9727 >= 0.95`), `L192` (`0.8984 >= 0.85`), `K=32 L96` (`0.9258 >= 0.90`); missed `L128` (`0.9258` vs. `0.9300`) by **1 sample out of 256 (`-0.42 pp`)**.
+  - `py_a5_dict`: Cleared `L96` (`0.9727 >= 0.95`), `L192` (`0.8984 >= 0.85`), `K=32 L96` (`0.9258 >= 0.90`); missed `L128` (`0.9258` vs. `0.9300`) by **`~1.1` samples (`237/256` vs. `239/256`, `-0.42 pp`)**.
   - `english_a5_ledger` v2: Cleared `S3-G1`'s `+35 pp` separation bar at ALL THREE `L96 / L128 / L192` (`+69.1 / +61.3 / +43.4 pp` above `6.25%` chance) and `v1.2`'s `+50 pp` bar at `L96 / L128`, while landing below `v1.4`'s `0.85 / 0.80 / 0.70` stretch bar (`0.7539 / 0.6758 / 0.4961` at `w_kl = 1.60`, down from `L96 = 0.8594` at step `2500, w_kl = 1.12`).
-- **Hard Stop Enforced:** Zero further Seed-0 Stage-3 tinkering; awaiting final Fresh `Gemini Neon (XHigh)` audit and explicit user approval before running symmetric `Exact-Twin`/`RoPE` controls on `v1.4`, Stage 2+3 Seeds `1, 2`, and Stage 4 GQA `1.2B`.
+- **Final Fresh `Gemini Neon (XHigh)` Closure Audit (`0e0c121a`):** Verified 100% raw-JSON numeric parity, zero train/eval distractor leakage, symmetric plain `'.'` delimiter, and 100% arm symmetry; issued **`UNLOCK_PHASE4_CONFIRMATORY`** (lock `v1.4` UNTOUCHED — zero `v1.5` retuning; Bridge 3 feeder gate **`PASSED`**; awaiting explicit user go/no-go on Phase 4).
 
 
