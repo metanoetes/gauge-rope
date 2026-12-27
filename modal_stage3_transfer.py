@@ -525,6 +525,8 @@ if HAS_MODAL:
         steps: int = 2000,
         from_random_init: bool = False,
         python_mix_frac: float = 0.15,
+        lm_replay_weight: float = 0.25,
+        lm_batch_size: int = 8,
     ) -> Dict[str, Any]:
         """Run one full Stage 3 Seed-0 transfer job on H100 (SFT + OOD eval + I2b knockout + forgetting)."""
         import tiktoken
@@ -569,8 +571,8 @@ if HAS_MODAL:
             steps=steps,
             lr_max=lr_max,
             sft_batch_size=32,
-            lm_batch_size=8,
-            lm_replay_weight=0.25 if not from_random_init else 0.0,
+            lm_batch_size=lm_batch_size,
+            lm_replay_weight=lm_replay_weight if not from_random_init else 0.0,
             l_train_min=4,
             l_train_max=20,
             eval_lengths=DEFAULT_EVAL_LENGTHS,
@@ -584,6 +586,8 @@ if HAS_MODAL:
         )
         res["init_source"] = ckpt_label
         res["from_random_init"] = from_random_init
+        res["lm_replay_weight"] = lm_replay_weight if not from_random_init else 0.0
+        res["lm_batch_size"] = lm_batch_size if not from_random_init else 0
         res["seed"] = seed
         res["sanity_floors_L96"] = compute_non_learned_sanity_floors(suite, bundle, l_eval=96, n_eval=512)
         res["gpu"] = torch.cuda.get_device_name(0)
@@ -591,7 +595,7 @@ if HAS_MODAL:
         # Save result JSON to volume too
         out_dir = Path("/cache/gauge_results/stage3")
         out_dir.mkdir(parents=True, exist_ok=True)
-        tag = f"{arm}_{'rand' if from_random_init else 'pre'}_{suite}_lr{lr_max:.0e}_s{seed}"
+        tag = f"{arm}_{'rand' if from_random_init else 'pre'}_{suite}_lr{lr_max:.1e}_w{lm_replay_weight:.2f}_s{seed}"
         (out_dir / f"{tag}.json").write_text(json.dumps(res, indent=2))
         data_vol.commit()
         return res
@@ -603,13 +607,17 @@ if HAS_MODAL:
         steps: int = 2000,
         arm_lrs: str = "",
         suites: str = "py_a5_dict,english_a5",
+        lm_replay_weight: float = 1.0,
+        lm_batch_size: int = 12,
+        rand_lr: float = 3e-4,
+        include_pure_replay_check: bool = True,
     ) -> None:
         out_dir = _REPO_DIR / "results"
         out_dir.mkdir(parents=True, exist_ok=True)
 
         if mode == "lr-sweep":
             # Phase 3.1: symmetric 2-LR sweep {1e-4, 3e-4} on py_a5_pure across all 3 Stage-2 s0 checkpoints
-            jobs = [(arm, "py_a5_pure", lr, seed, steps, False, 0.15) for arm in STAGE3_ARMS for lr in (1e-4, 3e-4)]
+            jobs = [(arm, "py_a5_pure", lr, seed, steps, False, 0.15, 0.25, 8) for arm in STAGE3_ARMS for lr in (1e-4, 3e-4)]
             print(f"Launching {len(jobs)} parallel Stage 3.1 LR-sweep jobs on H100 (py_a5_pure, {steps} steps)...", flush=True)
             results = list(run_stage3_transfer_job.starmap(jobs))
             out_p = out_dir / f"stage3_lr_sweep_py_a5_pure_s{seed}.json"
@@ -645,16 +653,22 @@ if HAS_MODAL:
                     raise ValueError(f"Unknown suite {s!r}")
 
             jobs: List[Tuple[Any, ...]] = []
+            # Optional replay-anchored py_a5_pure fluency check for SO(3)
+            if include_pure_replay_check:
+                jobs.append(("split_pure_so3_dekker_60_4", "py_a5_pure", 1e-4, seed, 2000, False, 0.15, lm_replay_weight, lm_batch_size))
             # Pretrained arms on requested suites
             for s in suite_list:
                 for arm in STAGE3_ARMS:
-                    jobs.append((arm, s, lr_map[arm], seed, steps, False, 0.15))
+                    jobs.append((arm, s, lr_map[arm], seed, steps, False, 0.15, lm_replay_weight, lm_batch_size))
             # Random-init 124M SO(3) control on py_a5_pure + all requested suites
             rand_suites = list(dict.fromkeys(["py_a5_pure"] + suite_list))
             for s in rand_suites:
-                jobs.append(("split_pure_so3_dekker_60_4", s, lr_map["split_pure_so3_dekker_60_4"], seed, steps, True, 0.15))
+                jobs.append(("split_pure_so3_dekker_60_4", s, rand_lr, seed, steps, True, 0.15, 0.0, 0))
 
-            print(f"Launching {len(jobs)} parallel Stage 3.2 PoC jobs on H100 ({steps} steps)...", flush=True)
+            print(
+                f"Launching {len(jobs)} parallel Stage 3.2 PoC jobs on H100 ({steps} steps, w_lm={lm_replay_weight}, B_lm={lm_batch_size})...",
+                flush=True,
+            )
             results = list(run_stage3_transfer_job.starmap(jobs))
             out_p = out_dir / f"stage3_poc_suites_s{seed}.json"
             out_p.write_text(json.dumps(results, indent=2))
@@ -667,13 +681,14 @@ if HAS_MODAL:
                 ko_s = f" | I2b(L96/L128)={ko['L96']['final_acc']:.3f}/{ko['L128']['final_acc']:.3f}" if ko else ""
                 tag = "rand" if r["from_random_init"] else "pre "
                 dfw = r["forgetting_audit"]["delta_fw_nats"]
-                dfw_s = f"{dfw:+.4f}" if dfw is not None else "n/a"
+                dpy = r["forgetting_audit"]["delta_py_nats"]
+                dfw_s = f"{dfw:+.4f}/{dpy:+.4f}" if (dfw is not None and dpy is not None) else "n/a"
                 total_usd += r["est_usd"]
                 print(
-                    f"  [{tag}] {r['suite']:10s} | {r['arm']:30s} lr={r['lr_max']:.0e} | "
+                    f"  [{tag}] {r['suite']:10s} | {r['arm']:30s} lr={r['lr_max']:.1e} | "
                     f"L16={fe['L16']['final_acc']:.3f} L64={fe['L64']['final_acc']:.3f} "
                     f"L96={fe['L96']['final_acc']:.3f} L128={fe['L128']['final_acc']:.3f} L192={fe['L192']['final_acc']:.3f}"
-                    f"{ko_s} | dFW={dfw_s} (${r['est_usd']:.2f})"
+                    f"{ko_s} | dFW/Py={dfw_s} (${r['est_usd']:.2f})"
                 )
             print(f"Total Phase 3.2 H100 cost: ${total_usd:.2f} | Saved -> {out_p}")
             return
