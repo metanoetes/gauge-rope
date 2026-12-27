@@ -759,5 +759,114 @@ def generate_s5_batch(
     )
 
 
+# Disjoint vocab for s5_swap_mqar (composite S_5 5-register swaps + lossless KV recall up to K=60):
+#   0..63   : 64 value tokens
+#   64..183 : 120 S_5 state-key tokens (KEY(s) = 64 + s)
+#   184..189: 6 S_5 swap/NOOP move tokens (184 = NOOP, 185..189 = 5 adjacent/cyclic swaps)
+#   190     : START_CHAIN token
+S5_MQAR_KEY_BASE = 64
+S5_MQAR_MOVE_BASE = 184
+S5_MQAR_START_TOK = 190
+S5_MQAR_VOCAB = 192
+
+
+def generate_s5_mqar_warmup_batch(
+    batch_size: int,
+    n_keys: int,
+    n_queries: int,
+    rng: np.random.Generator,
+    device: str = "cpu",
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Pure K-key, Q-query MQAR over the 120 S_5 key tokens (zero state-ID labels, 64-way value targets)."""
+    assert 1 <= n_keys <= S5_ORDER
+    prefix_len = 2 * n_keys
+    seq_len = prefix_len + 1 + n_queries
+    xs = np.empty((batch_size, seq_len), dtype=np.int64)
+    ys = np.full((batch_size, seq_len), -100, dtype=np.int64)
+    for b in range(batch_size):
+        keys = rng.choice(S5_ORDER, size=n_keys, replace=False)
+        vals = rng.integers(0, CONTENT_VOCAB, size=n_keys)
+        for ki in range(n_keys):
+            xs[b, 2 * ki] = S5_MQAR_KEY_BASE + int(keys[ki])
+            xs[b, 2 * ki + 1] = int(vals[ki])
+        xs[b, prefix_len] = S5_MQAR_START_TOK
+        q_idx = rng.choice(n_keys, size=n_queries, replace=(n_queries > n_keys))
+        for qi, slot in enumerate(q_idx):
+            xs[b, prefix_len + 1 + qi] = S5_MQAR_KEY_BASE + int(keys[slot])
+            ys[b, prefix_len + 1 + qi] = int(vals[slot])
+    return (
+        torch.from_numpy(xs).to(device=device, dtype=torch.long),
+        torch.from_numpy(ys).to(device=device, dtype=torch.long),
+    )
+
+
+def generate_s5_mqar_joint_batch(
+    batch_size: int,
+    n_keys: int,
+    n_moves: int,
+    rng: np.random.Generator,
+    filler_len: int = 0,
+    device: str = "cpu",
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Generate composite S_5 5-register swap + lossless KV associative recall sequences (K <= 120).
+
+    Pure 64-way value supervision at every move hitting one of the K prefix keys (guaranteed hit at final step).
+    Zero state-ID auxiliary labels!
+    """
+    assert 1 <= n_keys <= S5_ORDER
+    assert n_moves >= 1 and filler_len >= 0
+    total_steps = n_moves + filler_len
+    prefix_len = 2 * n_keys
+    seq_len = prefix_len + 1 + total_steps
+    xs = np.empty((batch_size, seq_len), dtype=np.int64)
+    ys = np.full((batch_size, seq_len), -100, dtype=np.int64)
+    final_y = np.empty((batch_size,), dtype=np.int64)
+
+    for b in range(batch_size):
+        moves = rng.integers(1, S5_NUM_MOVES, size=n_moves)
+        if filler_len > 0:
+            slot_lens = _distribute_lengths(filler_len, n_moves + 1, rng)
+            toks: List[int] = [0] * int(slot_lens[0])
+            for mi in range(n_moves):
+                toks.append(int(moves[mi]))
+                if slot_lens[mi + 1] > 0:
+                    toks.extend([0] * int(slot_lens[mi + 1]))
+            move_arr = np.array(toks[:total_steps], dtype=np.int64)
+        else:
+            move_arr = moves
+
+        states = np.empty(total_steps, dtype=np.int64)
+        st = S5_IDENTITY
+        for t in range(total_steps):
+            st = int(S5_MUL[S5_GENS[int(move_arr[t])], st])
+            states[t] = st
+        s_final = int(states[-1])
+
+        other_pool = np.delete(np.arange(S5_ORDER, dtype=np.int64), s_final)
+        other_keys = rng.choice(other_pool, size=n_keys - 1, replace=False)
+        keys = np.concatenate([np.array([s_final], dtype=np.int64), other_keys])
+        rng.shuffle(keys)
+        vals = rng.integers(0, CONTENT_VOCAB, size=n_keys)
+        kv_map = {int(k): int(v) for k, v in zip(keys, vals)}
+
+        for ki in range(n_keys):
+            xs[b, 2 * ki] = S5_MQAR_KEY_BASE + int(keys[ki])
+            xs[b, 2 * ki + 1] = int(vals[ki])
+        xs[b, prefix_len] = S5_MQAR_START_TOK
+        xs[b, prefix_len + 1 :] = S5_MQAR_MOVE_BASE + move_arr
+
+        for t in range(total_steps):
+            s_t = int(states[t])
+            if s_t in kv_map:
+                ys[b, prefix_len + 1 + t] = kv_map[s_t]
+        final_y[b] = kv_map[s_final]
+
+    return (
+        torch.from_numpy(xs).to(device=device, dtype=torch.long),
+        torch.from_numpy(ys).to(device=device, dtype=torch.long),
+        torch.from_numpy(final_y).to(device=device, dtype=torch.long),
+    )
+
+
 if __name__ == "__main__":
     pass

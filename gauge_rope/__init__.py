@@ -6,7 +6,9 @@ from .layers import (
     apply_rotary,
     flash_spiral_sdpa,
     gated_deltanet_recurrence,
+    orth_act_5d_in_8d,
     parallel_ema_scan,
+    parallel_orth_scan,
     parallel_quat_scan,
     quat_act_so3,
     quat_act_so4,
@@ -14,9 +16,11 @@ from .layers import (
     quat_conj,
     quat_exp,
     quat_mul,
+    sequential_orth_reference,
     sequential_quat_reference,
+    so5_cayley2,
 )
-from .models import GaugeCausalTransformer, compute_matched_dff
+from .models import VALID_MODEL_ARMS, GaugeCausalTransformer, compute_matched_dff, resolve_layer_arm
 from .tasks import (
     A5_MQAR_VOCAB,
     A5_ORDER,
@@ -24,6 +28,7 @@ from .tasks import (
     DYCK2_CLASSES,
     S4_MQAR_VOCAB,
     S4_ORDER,
+    S5_MQAR_VOCAB,
     S5_ORDER,
     TOTAL_VOCAB,
     OverwriteBatch,
@@ -35,6 +40,8 @@ from .tasks import (
     generate_s4_mqar_joint_batch,
     generate_s4_mqar_warmup_batch,
     generate_s5_batch,
+    generate_s5_mqar_joint_batch,
+    generate_s5_mqar_warmup_batch,
     generate_semantic_offset_batch,
 )
 
@@ -45,8 +52,10 @@ __all__ = [
     "DYCK2_CLASSES",
     "S4_MQAR_VOCAB",
     "S4_ORDER",
+    "S5_MQAR_VOCAB",
     "S5_ORDER",
     "TOTAL_VOCAB",
+    "VALID_MODEL_ARMS",
     "CausalGaugeAttentionArm",
     "EMANoveltyGate",
     "GaugeCausalTransformer",
@@ -63,8 +72,12 @@ __all__ = [
     "generate_s4_mqar_joint_batch",
     "generate_s4_mqar_warmup_batch",
     "generate_s5_batch",
+    "generate_s5_mqar_joint_batch",
+    "generate_s5_mqar_warmup_batch",
     "generate_semantic_offset_batch",
+    "orth_act_5d_in_8d",
     "parallel_ema_scan",
+    "parallel_orth_scan",
     "parallel_quat_scan",
     "quat_act_so3",
     "quat_act_so4",
@@ -72,5 +85,8 @@ __all__ = [
     "quat_conj",
     "quat_exp",
     "quat_mul",
+    "resolve_layer_arm",
+    "sequential_orth_reference",
     "sequential_quat_reference",
+    "so5_cayley2",
 ]

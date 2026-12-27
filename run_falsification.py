@@ -26,8 +26,10 @@ from gauge_rope import (
     CONTENT_VOCAB,
     DYCK2_CLASSES,
     S4_MQAR_VOCAB,
+    S5_MQAR_VOCAB,
     S5_ORDER,
     TOTAL_VOCAB,
+    VALID_MODEL_ARMS,
     CausalGaugeAttentionArm,
     GaugeCausalTransformer,
     generate_a5_batch,
@@ -38,10 +40,12 @@ from gauge_rope import (
     generate_s4_mqar_joint_batch,
     generate_s4_mqar_warmup_batch,
     generate_s5_batch,
+    generate_s5_mqar_joint_batch,
+    generate_s5_mqar_warmup_batch,
     generate_semantic_offset_batch,
 )
 
-ALL_ARMS = list(CausalGaugeAttentionArm.VALID_ARMS)
+ALL_ARMS = list(VALID_MODEL_ARMS)
 ALL_TASKS = [
     "a5_compose",
     "dyck2_stack",
@@ -50,6 +54,7 @@ ALL_TASKS = [
     "a5_mqar_joint",
     "s4_swap_mqar",
     "s5_swap",
+    "s5_swap_mqar",
 ]
 
 
@@ -75,6 +80,8 @@ def _task_spec(task: str) -> Tuple[int, int, int]:
         return CONTENT_VOCAB, 4, S4_MQAR_VOCAB
     if task == "s5_swap":
         return S5_ORDER, 4, TOTAL_VOCAB
+    if task == "s5_swap_mqar":
+        return CONTENT_VOCAB, 4, S5_MQAR_VOCAB
     raise ValueError(f"Unknown task {task!r}")
 
 
@@ -381,6 +388,65 @@ def evaluate_s5_swap(model: GaugeCausalTransformer, device: str, n_eval: int = 1
     if diags and "jk_nonabelian_mag" in diags[0]:
         results["L0_i_mag"] = round(float(diags[0]["i_axis_mag"].item()), 4)
         results["L0_jk_nonabelian_mag"] = round(float(diags[0]["jk_nonabelian_mag"].item()), 4)
+    if diags and "so5_gen_mag" in diags[0]:
+        results["L0_so5_gen_mag"] = round(float(diags[0]["so5_gen_mag"].item()), 4)
+    return results
+
+
+@torch.no_grad()
+def evaluate_s5_swap_mqar(model: GaugeCausalTransformer, device: str, n_eval: int = 1024) -> Dict[str, Any]:
+    model.eval()
+    eval_rng = np.random.default_rng(9999)
+    results: Dict[str, Any] = {}
+    bs = 128
+
+    for tag, nk in (
+        ("id_K12_L0_mqar", 12),
+        ("ood_K24_L0_mqar", 24),
+        ("ood_K48_L0_mqar", 48),
+        ("ood_K60_L0_mqar", 60),
+    ):
+        corr, tot = 0, 0
+        cur_bs = min(bs, max(1, n_eval))
+        n_batches = max(1, (n_eval + cur_bs - 1) // cur_bs)
+        for _ in range(n_batches):
+            x, y_seq = generate_s5_mqar_warmup_batch(cur_bs, n_keys=nk, n_queries=nk, rng=eval_rng, device=device)
+            logits, _ = model(x, return_all_positions=True)
+            mask = y_seq != -100
+            corr += int((logits.argmax(dim=-1)[mask] == y_seq[mask]).sum().item())
+            tot += int(mask.sum().item())
+        results[tag] = round(corr / max(1, tot), 4)
+
+    specs = [
+        ("id_K16_L16", 16, 16, 0),
+        ("ood_K16_L48", 16, 48, 0),
+        ("ood_K16_L96", 16, 96, 0),
+        ("ood_K24_L96", 24, 96, 0),
+        ("ood_K48_L96", 48, 96, 0),
+        ("ood_K60_L96", 60, 96, 0),
+        ("ood_K16_L144", 16, 144, 0),
+        ("ood_K16_L48_fill64", 16, 48, 64),
+    ]
+    for name, n_keys, n_moves, flen in specs:
+        correct_final = 0
+        total = 0
+        cur_bs = min(bs, max(1, n_eval))
+        n_batches = max(1, (n_eval + cur_bs - 1) // cur_bs)
+        for _ in range(n_batches):
+            x, _, final_y = generate_s5_mqar_joint_batch(
+                cur_bs, n_keys=n_keys, n_moves=n_moves, rng=eval_rng, filler_len=flen, device=device
+            )
+            logits, _ = model(x)
+            preds = logits.argmax(dim=-1)
+            correct_final += int((preds == final_y).sum().item())
+            total += cur_bs
+        results[name] = round(correct_final / total, 4)
+
+    diag_rng = np.random.default_rng(7777)
+    x_d, _, _ = generate_s5_mqar_joint_batch(16, n_keys=16, n_moves=48, rng=diag_rng, filler_len=0, device=device)
+    _, diags = model(x_d, return_diagnostics=True)
+    if diags and "so5_gen_mag" in diags[0]:
+        results["L0_so5_gen_mag"] = round(float(diags[0]["so5_gen_mag"].item()), 4)
     return results
 
 
@@ -541,6 +607,35 @@ def train_and_eval_job(job: Tuple[Any, ...]) -> Dict[str, Any]:
             x, y = generate_s5_batch(batch_size, n_moves=n_moves, rng=rng, filler_len=flen, device=device)
             logits, _ = model(x, return_all_positions=True)
             loss = F.cross_entropy(logits[:, 1:].reshape(-1, n_classes), y[:, 1:].reshape(-1))
+
+        elif task == "s5_swap_mqar":
+            # Exact mirror of a5_mqar_joint over S_5 (120 states; K=16..24 gives ~15-20% step hit rate matching A_5)
+            if step <= int(0.15 * steps):
+                nk = 12 if step <= int(0.11 * steps) else 16
+                x, y_seq = generate_s5_mqar_warmup_batch(batch_size, n_keys=nk, n_queries=nk, rng=rng, device=device)
+            elif step <= int(0.35 * steps):
+                if step % 5 == 0:
+                    x, y_seq = generate_s5_mqar_warmup_batch(batch_size, n_keys=16, n_queries=16, rng=rng, device=device)
+                else:
+                    n_moves = int(rng.integers(1, 9))
+                    x, y_seq, _ = generate_s5_mqar_joint_batch(
+                        batch_size, n_keys=24, n_moves=n_moves, rng=rng, filler_len=0, device=device
+                    )
+            else:
+                if step % 7 == 0:
+                    nk = int(rng.choice([12, 16, 24]))
+                    x, y_seq = generate_s5_mqar_warmup_batch(batch_size, n_keys=nk, n_queries=nk, rng=rng, device=device)
+                else:
+                    nk = int(rng.choice([16, 24]))
+                    n_moves = int(rng.integers(4, 25))
+                    flen = int(rng.integers(0, 13)) if (step % 4 == 0) else 0
+                    x, y_seq, _ = generate_s5_mqar_joint_batch(
+                        batch_size, n_keys=nk, n_moves=n_moves, rng=rng, filler_len=flen, device=device
+                    )
+            logits, _ = model(x, return_all_positions=True)
+            loss = F.cross_entropy(
+                logits.reshape(-1, n_classes), y_seq.reshape(-1), ignore_index=-100
+            )
         else:
             raise ValueError(f"Unknown task {task!r}")
 
@@ -568,6 +663,8 @@ def train_and_eval_job(job: Tuple[Any, ...]) -> Dict[str, Any]:
         metrics = evaluate_s4_swap_mqar(model, device=device, n_eval=n_eval)
     elif task == "s5_swap":
         metrics = evaluate_s5_swap(model, device=device, n_eval=n_eval)
+    elif task == "s5_swap_mqar":
+        metrics = evaluate_s5_swap_mqar(model, device=device, n_eval=n_eval)
 
     gate_stats: Dict[str, Any] = {}
     for li, blk in enumerate(model.blocks):

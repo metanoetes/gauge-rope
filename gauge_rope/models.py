@@ -53,12 +53,24 @@ class GaugeTransformerBlock(nn.Module):
         return x, diag
 
 
+VALID_MODEL_ARMS = CausalGaugeAttentionArm.VALID_ARMS + ("gdn_attn_layer_hybrid",)
+
+
+def resolve_layer_arm(arm: str, layer_idx: int) -> str:
+    """Resolve per-layer attention arm (supports layer-interleaved hybrids)."""
+    if arm == "gdn_attn_layer_hybrid":
+        # 1:1 layer-interleaved hybrid: L0 = ShortConv4 GDN (state tracking), L1 = Standard RoPE Softmax (KV lookup)
+        return "gated_deltanet" if (layer_idx % 2 == 0) else "standard_rope"
+    return arm
+
+
 def compute_matched_dff(
     d_model: int,
     n_heads: int,
     arm: str,
     base_d_ff: int = 160,
     rope_base: float = 500.0,
+    n_layers: int = 2,
 ) -> int:
     """Compute MLP hidden width d_ff so `arm` matches `standard_rope` parameters within <= 2*d_model."""
     if arm == "standard_rope":
@@ -66,12 +78,15 @@ def compute_matched_dff(
     p_base = sum(
         p.numel() for p in CausalGaugeAttentionArm(d_model, n_heads, "standard_rope", rope_base).parameters()
     )
-    p_arm = sum(
-        p.numel() for p in CausalGaugeAttentionArm(d_model, n_heads, arm, rope_base).parameters()
-    )
-    delta = p_arm - p_base
-    # 2-layer MLP per block has 2 * d_model * d_ff params
-    dff = round(base_d_ff - delta / float(2 * d_model))
+    total_delta = 0
+    for li in range(n_layers):
+        l_arm = resolve_layer_arm(arm, li)
+        p_arm = sum(
+            p.numel() for p in CausalGaugeAttentionArm(d_model, n_heads, l_arm, rope_base).parameters()
+        )
+        total_delta += p_arm - p_base
+    # 2-layer MLP per block has 2 * d_model * d_ff params across n_layers
+    dff = round(base_d_ff - total_delta / float(n_layers * 2 * d_model))
     return max(32, int(dff))
 
 
@@ -94,7 +109,9 @@ class GaugeCausalTransformer(nn.Module):
         super().__init__()
         if d_ff is None:
             d_ff = (
-                compute_matched_dff(d_model, n_heads, arm, base_d_ff=base_d_ff, rope_base=rope_base)
+                compute_matched_dff(
+                    d_model, n_heads, arm, base_d_ff=base_d_ff, rope_base=rope_base, n_layers=n_layers
+                )
                 if param_match
                 else base_d_ff
             )
@@ -115,10 +132,10 @@ class GaugeCausalTransformer(nn.Module):
                     d_model=d_model,
                     n_heads=n_heads,
                     d_ff=d_ff,
-                    arm=arm,
+                    arm=resolve_layer_arm(arm, li),
                     rope_base=rope_base,
                 )
-                for _ in range(n_layers)
+                for li in range(n_layers)
             ]
         )
         self.final_norm = RMSNorm(d_model)
