@@ -5,9 +5,9 @@
 - **Preregistration:** [PREREG_STAGE2_CONFIRMATORY.md](file:///Users/peterwei/wokshop/gauge-rope/PREREG_STAGE2_CONFIRMATORY.md) + [PREREG_STAGE2_CONFIRMATORY_v1.1.md](file:///Users/peterwei/wokshop/gauge-rope/PREREG_STAGE2_CONFIRMATORY_v1.1.md) (Option B: Seed-0-First PoC staging)
 - **Raw Artifacts:**
   - Gate `S2-G0`: [h100_triton_smoke_bench.json](file:///Users/peterwei/wokshop/gauge-rope/results/h100_triton_smoke_bench.json) (`\$0.41`)
-  - Seed-0 Trio: [gauge_124m_pilot_py15_s0.json](file:///Users/peterwei/wokshop/gauge-rope/results/gauge_124m_pilot_py15_s0.json) (`\$5.77` total = `\$1.88` `SO(3)` + `\$2.30` `Exact-Twin` + `\$1.59` `RoPE`)
+  - Seed-0 Trio: [gauge_124m_pilot_py15_s0.json](file:///Users/peterwei/wokshop/gauge-rope/results/gauge_124m_pilot_py15_s0.json) (`\$5.76` total = `\$1.88` `SO(3)` + `\$2.30` `Exact-Twin` + `\$1.59` `RoPE`)
   - Seed-0 Autopsy: [autopsy_split_pure_so3_124m_py15_s0.json](file:///Users/peterwei/wokshop/gauge-rope/results/autopsy_split_pure_so3_124m_py15_s0.json) (`\$0.28`)
-- **Cumulative Phase 1–2 H100 Spend:** **`\$6.46`** (all 3 Seed-0 checkpoints saved on Modal `/cache/gauge_checkpoints/*_py15_7630steps_s0.pt`).
+- **Cumulative Phase 1–2 H100 Spend:** **`\$6.45`** (all 3 Seed-0 checkpoints saved on Modal `/cache/gauge_checkpoints/*_py15_7630steps_s0.pt`).
 
 ---
 
@@ -31,7 +31,7 @@
 | Arm (`seed = 0`, `7,630` steps) | Params (`d_ff`) | Comb `85/15` NLL ↓ | `FW 5M` NLL (PPL) ↓ | `WT-103` PPL ↓ | `LAMBADA` PPL (Acc) | `Py All` NLL (PPL) ↓ | `Py ≥8-ind` ↓ | `Py ≥12-ind` ↓ | `Py rep8` ↓ | Trained `bf16` KV Top-1 | `T1k` / `T4k` tok/s | Cost |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **`split_pure_so3_dekker_60_4` (Layout C)** | `123.51M` (`3040`) | **`3.2300`** | **`3.5093`** (`33.43`) | **`59.92`** | **`177.28`** (`16.13%`) | **`1.6470`** (`5.19`) | **`2.7924`** | **`2.8745`** | **`0.4280`** | **`1.0000`** | `416.3k` / `339.8k` (`88.0%`/`87.0%`) | `\$1.88` |
-| **`split_abelian_twin_dekker_60_4`** | `123.53M` (`3056`) | `3.2523` | `3.5330` (`34.23`) | `63.57` | `196.34` (**`16.24%`**) | `1.6614` (`5.27`) | `2.8926` | `2.9864` | `0.4460` | `0.9766` | `386.1k` / `268.7k` | `\$2.30` |
+| **`split_abelian_twin_dekker_60_4`** | `123.53M` (`3056`) | `3.2523` | `3.5330` (`34.23`) | `63.57` | `196.35` (**`16.24%`**) | `1.6614` (`5.27`) | `2.8926` | `2.9864` | `0.4460` | `0.9766` | `386.1k` / `268.7k` | `\$2.30` |
 | **`standard_rope_124m`** | `123.59M` (`3072`) | `3.2515` | `3.5326` (`34.21`) | `63.95` | `202.84` (`15.72%`) | `1.6587` (`5.25`) | `2.8761` | `2.9610` | `0.4400` | `0.9766` | `472.9k` / `390.7k` | `\$1.59` |
 
 **Headline Separation (`S2-G1` — STRONG PASS on Seed 0):**

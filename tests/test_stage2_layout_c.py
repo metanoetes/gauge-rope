@@ -207,6 +207,69 @@ def test_abelian_twin_pairwise_sdpa_exactness() -> None:
         out_ref = attn.o_proj(torch.stack(ref_heads, dim=2).reshape(B, T, D))
         assert (out_fast - out_ref).abs().max().item() < 2e-5
 
+    # Also verify exact backward parity in fp32 and finite bf16 autocast backward
+    attn.train()
+    x1 = x.detach().clone().requires_grad_(True)
+    o1, _ = attn(x1)
+    dy = torch.randn_like(o1)
+    o1.backward(dy)
+    g_x1 = x1.grad.detach().clone()
+    g_ax1 = attn.axis_proj.weight.grad.detach().clone()
+    attn.zero_grad()
+
+    x2 = x.detach().clone().requires_grad_(True)
+    qkv2 = attn.qkv_compact(x2).view(B, T, H, 184)
+    q_in2 = qkv2[..., :60].transpose(1, 2).float()
+    k_in2 = qkv2[..., 60:120].transpose(1, 2).float()
+    v_in2 = qkv2[..., 120:184].transpose(1, 2).float()
+    g_clk2, g_na_spin2, _ = attn._compute_clocks(x2)
+    clk2 = torch.cumsum(g_clk2, dim=-1)
+    lams2 = attn.get_lambdas_full()
+    phi_tw2 = torch.cumsum(attn._compute_dphi_twin(x2, g_na_spin2), dim=2)
+    inv_f2 = attn.inv_freq.float()
+    ref_heads2 = []
+    for h in range(H):
+        rows = []
+        for m in range(T):
+            lm, vm = [], []
+            for n in range(m + 1):
+                dc = clk2[:, h, m] - clk2[:, h, n]
+                if h < 2:
+                    dot = (q_in2[:, h, m] * k_in2[:, h, n]).sum(dim=-1) / math.sqrt(60.0) - lams2[h] * dc
+                    vn = v_in2[:, h, n]
+                elif h < 10:
+                    phi = dc.unsqueeze(-1) * inv_f2.view(1, 32)
+                    c_p, s_p = torch.cos(phi), torch.sin(phi)
+                    kn = apply_rotary(k_in2[:, h, n], c_p[:, :30], -s_p[:, :30])
+                    vn = apply_rotary(v_in2[:, h, n], c_p, s_p)
+                    dot = (q_in2[:, h, m] * kn).sum(dim=-1) / math.sqrt(60.0) - lams2[h] * dc
+                else:
+                    hi = h - 10
+                    d_rel = phi_tw2[:, hi, m] - phi_tw2[:, hi, n]
+                    c_p, s_p = torch.cos(d_rel), torch.sin(d_rel)
+                    kn = apply_rotary(k_in2[:, h, n], c_p, -s_p)
+                    vn_c = apply_rotary(v_in2[:, h, n, :60], c_p, s_p)
+                    vn = torch.cat([vn_c, v_in2[:, h, n, 60:64]], dim=-1)
+                    dot = (q_in2[:, h, m] * kn).sum(dim=-1) / math.sqrt(60.0) - lams2[h] * dc
+                lm.append(dot)
+                vm.append(vn)
+            w = torch.softmax(torch.stack(lm, dim=-1), dim=-1)
+            rows.append(sum(w[:, n].unsqueeze(-1) * vm[n] for n in range(m + 1)))
+        ref_heads2.append(torch.stack(rows, dim=1))
+    o2 = attn.o_proj(torch.stack(ref_heads2, dim=2).reshape(B, T, D))
+    o2.backward(dy)
+    assert (g_x1 - x2.grad).abs().max().item() / max(1.0, x2.grad.abs().max().item()) < 1e-4
+    assert (g_ax1 - attn.axis_proj.weight.grad).abs().max().item() / max(1.0, attn.axis_proj.weight.grad.abs().max().item()) < 1e-4
+
+    # bf16 split_bf16=True finite backward
+    attn.split_bf16 = True
+    attn.zero_grad()
+    x_bf = x.detach().clone().to(torch.bfloat16).requires_grad_(True)
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        o_bf, _ = attn(x_bf)
+        o_bf.float().pow(2).mean().backward()
+    assert torch.isfinite(o_bf).all() and torch.isfinite(attn.axis_proj.weight.grad).all()
+
 
 def test_stage2_trio_param_parity_caps_init_and_kv_cache() -> None:
     """Verify <0.02% param parity across all 3 Stage-2 arms, lambda_10 <= 0.002 cap, Vault lambda=5e-4, and exact KV parity."""

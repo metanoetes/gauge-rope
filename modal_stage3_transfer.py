@@ -1,0 +1,681 @@
+"""Stage 3 Seed-0 Real-BPE 124M Non-Abelian Stateful Transfer PoC Modal H100 Runner.
+
+Tests whether pretrained 124M Layout-C `split_pure_so3_dekker_60_4` cleanly separates from its
+`split_abelian_twin_dekker_60_4` control and `standard_rope_124m` on strict OOD A_5 stateful transfer
+(`L_train = 4..20 -> L_eval = 16, 32, 64, 96, 128, 192`, strictly `T <= 1024` BPE tokens, zero CoT leakage),
+while preserving FineWeb/Python LM fluency (`L_sft + 0.25 * L_lm_replay`) and collapsing cleanly under
+norm-preserving rank-1 Abelianization (`I2b_rank1_normpres`).
+
+Usage:
+  # Phase 3.1: Symmetric 2-LR sweep {1e-4, 3e-4} on py_a5_pure across all 3 Stage-2 s0 checkpoints (~$0.80)
+  modal run modal_stage3_transfer.py --mode lr-sweep
+
+  # Phase 3.2: Run py_a5_dict + english_a5 + random_init controls at each arm's winning LR (~$1.35)
+  modal run modal_stage3_transfer.py --mode full-poc --arm-lrs "split_pure_so3_dekker_60_4=3e-4,split_abelian_twin_dekker_60_4=3e-4,standard_rope_124m=3e-4"
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+_REPO_DIR = Path(__file__).resolve().parent
+if str(_REPO_DIR) not in sys.path:
+    sys.path.insert(0, str(_REPO_DIR))
+
+_SIBLING_MODAL = _REPO_DIR.parent / "state-gated-rope" / ".modal.toml"
+if "MODAL_CONFIG_PATH" not in os.environ and _SIBLING_MODAL.exists():
+    os.environ["MODAL_CONFIG_PATH"] = str(_SIBLING_MODAL)
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from gauge_rope.graded_124m import GradedGaugeBPETransformer124M
+from gauge_rope.stage3_transfer import (
+    VALID_STAGE3_SUITES,
+    Stage3TokenBundle,
+    build_stage3_token_bundle,
+    compute_non_learned_sanity_floors,
+    extract_fineweb_distractor_clauses,
+    generate_stage3_batch,
+)
+from modal_autopsy_124m import (
+    eval_structured_code_fast,
+    graded_intervention_context,
+    precompute_python_stratification_masks,
+    uncentered_svd_metrics_from_gram,
+)
+from modal_gauge_124m import (
+    H100_RATE_PER_SEC,
+    build_124m_model,
+    build_bpe_indentation_tables,
+    evaluate_lm_loss_131m,
+    load_saved_gauge_checkpoint,
+)
+
+STAGE3_ARMS = (
+    "split_pure_so3_dekker_60_4",
+    "split_abelian_twin_dekker_60_4",
+    "standard_rope_124m",
+)
+DEFAULT_EVAL_LENGTHS = (16, 32, 64, 96, 128, 192)
+
+
+@torch.no_grad()
+def evaluate_stage3_suite(
+    model: torch.nn.Module,
+    suite: str,
+    bundle: Stage3TokenBundle,
+    eval_lengths: Sequence[int] = DEFAULT_EVAL_LENGTHS,
+    n_eval: int = 256,
+    batch_size: int = 32,
+    dict_k: int = 16,
+    noop_only: bool = False,
+    device: str = "cuda",
+    fineweb_distractors: Optional[Sequence[Tuple[int, ...]]] = None,
+    seed_offset: int = 0,
+) -> Dict[str, Any]:
+    """Evaluate unrestricted 50,304-vocab top-1 accuracy, in-pool acc, all-boundary acc, and NLL across L_eval."""
+    model.eval()
+    amp = (
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        if device.startswith("cuda")
+        else torch.autocast(device_type="cpu", enabled=False)
+    )
+    out: Dict[str, Any] = {}
+    for L in eval_lengths:
+        rng = np.random.default_rng(50000 + 131 * int(L) + 17 * int(dict_k) + (1000 if noop_only else 0) + seed_offset)
+        final_correct = 0
+        inpool_correct = 0
+        final_nll_sum = 0.0
+        final_total = 0
+        all_pos_correct = 0
+        all_pos_total = 0
+        max_tok_seen = 0
+
+        eff_bs = max(1, min(batch_size, 16 if L >= 128 else batch_size))
+        n_done = 0
+        while n_done < n_eval:
+            cur_bs = min(eff_bs, n_eval - n_done)
+            batch = generate_stage3_batch(
+                suite=suite,
+                bundle=bundle,
+                batch_size=cur_bs,
+                l_min=int(L),
+                l_max=int(L),
+                rng=rng,
+                noop_prob=0.10 if not noop_only else 1.0,
+                dict_k=dict_k,
+                distractor_prob=0.12 if L <= 128 else 0.04,
+                noop_only=noop_only,
+                max_seq_len=1024,
+                device=device,
+                fineweb_distractors=fineweb_distractors,
+            )
+            max_tok_seen = max(max_tok_seen, int(batch.x.shape[1]))
+            with amp:
+                logits, _, _ = model(batch.x)
+            lg_f = logits.float()
+            b_idx = torch.arange(cur_bs, device=device)
+            f_lg = lg_f[b_idx, batch.final_pos, :]  # (B, V)
+            f_preds = f_lg.argmax(dim=-1)
+            final_correct += int((f_preds == batch.final_target).sum().item())
+            final_nll_sum += float(F.cross_entropy(f_lg, batch.final_target, reduction="sum").item())
+
+            # Diagnostic in-context candidate accuracy
+            pool_t = torch.from_numpy(batch.valid_pool_ids).to(device=device, dtype=torch.long)  # (B, P)
+            pool_lg = torch.gather(f_lg, dim=-1, index=pool_t)
+            pool_best_tid = torch.gather(pool_t, dim=-1, index=pool_lg.argmax(dim=-1, keepdim=True)).squeeze(-1)
+            inpool_correct += int((pool_best_tid == batch.final_target).sum().item())
+
+            # All supervised boundary positions accuracy
+            sup_mask = batch.y != -100
+            if sup_mask.any():
+                all_preds = lg_f[sup_mask].argmax(dim=-1)
+                all_pos_correct += int((all_preds == batch.y[sup_mask]).sum().item())
+                all_pos_total += int(sup_mask.sum().item())
+
+            final_total += cur_bs
+            n_done += cur_bs
+
+        key = f"L{L}"
+        out[key] = {
+            "final_acc": round(final_correct / max(1, final_total), 4),
+            "in_pool_acc": round(inpool_correct / max(1, final_total), 4),
+            "all_pos_acc": round(all_pos_correct / max(1, all_pos_total), 4),
+            "final_nll": round(final_nll_sum / max(1, final_total), 4),
+            "max_bpe_len": int(max_tok_seen),
+            "n_eval": int(final_total),
+        }
+    return out
+
+
+def run_stage3_sft_core(
+    model: torch.nn.Module,
+    suite: str,
+    bundle: Stage3TokenBundle,
+    train_fw_mm: Optional[np.ndarray],
+    train_py_mm: Optional[np.ndarray],
+    val_fw_mm: Optional[np.ndarray],
+    py_precomp: Optional[Dict[str, np.ndarray]],
+    steps: int = 2000,
+    lr_max: float = 3e-4,
+    sft_batch_size: int = 32,
+    lm_batch_size: int = 8,
+    lm_replay_weight: float = 0.25,
+    l_train_min: int = 4,
+    l_train_max: int = 20,
+    eval_lengths: Sequence[int] = DEFAULT_EVAL_LENGTHS,
+    eval_every: int = 500,
+    n_eval_mid: int = 128,
+    n_eval_final: int = 256,
+    device: str = "cuda",
+    seed: int = 0,
+    fineweb_distractors: Optional[Sequence[Tuple[int, ...]]] = None,
+    use_compile: bool = True,
+) -> Dict[str, Any]:
+    """Core SFT + replay + OOD eval + I2b knockout + forgetting audit (works on CPU for unit tests & H100)."""
+    t0 = time.time()
+    use_bf16 = device.startswith("cuda") and torch.cuda.is_bf16_supported()
+    amp = (
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        if use_bf16
+        else torch.autocast(device_type="cpu", enabled=False)
+    )
+
+    # 1. Pre-SFT zero-shot & baseline LM audit
+    zeroshot_eval = evaluate_stage3_suite(
+        model,
+        suite=suite,
+        bundle=bundle,
+        eval_lengths=(eval_lengths[0], eval_lengths[-1]),
+        n_eval=min(64, n_eval_final),
+        batch_size=min(16, sft_batch_size),
+        device=device,
+        fineweb_distractors=fineweb_distractors,
+        seed_offset=7,
+    )
+    pre_fw = (
+        evaluate_lm_loss_131m(model, val_fw_mm, seq_len=1024, batch_size=32, n_batches=40, device=device)
+        if val_fw_mm is not None
+        else None
+    )
+    pre_py = eval_structured_code_fast(model, py_precomp, device=device) if py_precomp is not None else None
+
+    # 2. Optimizer: full-model SFT (all params trainable, wd=0.01 on 2D, 0.0 on 1D)
+    for p in model.parameters():
+        p.requires_grad_(True)
+    decay_p = [p for p in model.parameters() if p.requires_grad and p.dim() >= 2]
+    nodecay_p = [p for p in model.parameters() if p.requires_grad and p.dim() < 2]
+    opt = torch.optim.AdamW(
+        [{"params": decay_p, "weight_decay": 0.01}, {"params": nodecay_p, "weight_decay": 0.0}],
+        lr=lr_max,
+        betas=(0.9, 0.95),
+        fused=device.startswith("cuda"),
+    )
+
+    train_model = torch.compile(model) if (use_compile and device.startswith("cuda")) else model
+    rng_sft = np.random.default_rng(7000 + 37 * seed + (0 if suite == "py_a5_pure" else 101 if suite == "py_a5_dict" else 211))
+    rng_fw = np.random.default_rng(8000 + 37 * seed)
+    rng_py = np.random.default_rng(9000 + 37 * seed)
+
+    warmup = min(100, max(1, steps // 10))
+    lr_min = 0.1 * lr_max
+    max_fw_start = max(1, len(train_fw_mm) - 1026) if train_fw_mm is not None else 0
+    max_py_start = max(1, len(train_py_mm) - 1026) if train_py_mm is not None else 0
+    pad_train_len = 256 if suite != "py_a5_pure" else 128
+
+    curve: List[Dict[str, Any]] = []
+    run_sft_loss = 0.0
+    run_lm_loss = 0.0
+    train_model.train()
+
+    for step in range(1, steps + 1):
+        if step <= warmup:
+            lr = lr_max * (step / warmup)
+        else:
+            prog = (step - warmup) / max(1, steps - warmup)
+            lr = lr_min + 0.5 * (lr_max - lr_min) * (1.0 + math.cos(math.pi * prog))
+        for pg in opt.param_groups:
+            pg["lr"] = lr
+
+        opt.zero_grad(set_to_none=True)
+        batch = generate_stage3_batch(
+            suite=suite,
+            bundle=bundle,
+            batch_size=sft_batch_size,
+            l_min=l_train_min,
+            l_max=l_train_max,
+            rng=rng_sft,
+            noop_prob=0.12,
+            dict_k=16,
+            distractor_prob=0.15,
+            max_seq_len=1024,
+            pad_to_len=pad_train_len,
+            device=device,
+            fineweb_distractors=fineweb_distractors,
+        )
+        with amp:
+            logits_sft, _, _ = train_model(batch.x)
+            loss_sft = F.cross_entropy(
+                logits_sft.reshape(-1, logits_sft.size(-1)),
+                batch.y.reshape(-1),
+                ignore_index=-100,
+            )
+            total_loss = loss_sft
+
+            if lm_replay_weight > 0.0 and train_fw_mm is not None and lm_batch_size > 0:
+                if train_py_mm is not None:
+                    n_py = int((rng_py.random(lm_batch_size) < 0.15).sum())
+                    n_fw = lm_batch_size - n_py
+                    px, py = [], []
+                    if n_fw > 0:
+                        fs = rng_fw.integers(0, max_fw_start, size=n_fw)
+                        px.append(np.stack([train_fw_mm[s : s + 1024] for s in fs]))
+                        py.append(np.stack([train_fw_mm[s + 1 : s + 1025] for s in fs]))
+                    if n_py > 0:
+                        ps = rng_py.integers(0, max_py_start, size=n_py)
+                        px.append(np.stack([train_py_mm[s : s + 1024] for s in ps]))
+                        py.append(np.stack([train_py_mm[s + 1 : s + 1025] for s in ps]))
+                    x_lm = torch.from_numpy(np.concatenate(px, axis=0).astype(np.int64)).to(device, non_blocking=True)
+                    y_lm = torch.from_numpy(np.concatenate(py, axis=0).astype(np.int64)).to(device, non_blocking=True)
+                else:
+                    fs = rng_fw.integers(0, max_fw_start, size=lm_batch_size)
+                    x_lm = torch.from_numpy(np.stack([train_fw_mm[s : s + 1024] for s in fs]).astype(np.int64)).to(device)
+                    y_lm = torch.from_numpy(np.stack([train_fw_mm[s + 1 : s + 1025] for s in fs]).astype(np.int64)).to(device)
+                _, loss_lm, _ = train_model(x_lm, targets=y_lm)
+                assert loss_lm is not None
+                total_loss = loss_sft + lm_replay_weight * loss_lm
+                run_lm_loss += float(loss_lm.item())
+
+        total_loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        opt.step()
+        run_sft_loss += float(loss_sft.item())
+
+        if (eval_every > 0 and step % eval_every == 0) or step == steps:
+            denom = eval_every if (eval_every > 0 and step % eval_every == 0) else max(1, step % max(1, eval_every))
+            avg_sft = run_sft_loss / denom
+            avg_lm = run_lm_loss / denom
+            run_sft_loss = 0.0
+            run_lm_loss = 0.0
+            mid_lens = [L for L in (eval_lengths[0], 64, 96, eval_lengths[-1]) if L in eval_lengths]
+            mid_lens = list(dict.fromkeys(mid_lens))
+            ev_mid = evaluate_stage3_suite(
+                model,
+                suite=suite,
+                bundle=bundle,
+                eval_lengths=mid_lens,
+                n_eval=n_eval_mid,
+                batch_size=min(32, sft_batch_size),
+                device=device,
+                fineweb_distractors=fineweb_distractors,
+                seed_offset=step,
+            )
+            row = {
+                "step": step,
+                "lr": round(lr, 7),
+                "train_sft_loss": round(avg_sft, 4),
+                "train_lm_loss": round(avg_lm, 4),
+                "acc": {k: v["final_acc"] for k, v in ev_mid.items()},
+                "wall_sec": round(time.time() - t0, 1),
+            }
+            curve.append(row)
+            print(
+                f"  [{getattr(model, 'arm', 'model')} | {suite} | lr={lr_max:.0e}] "
+                f"step {step:4d}/{steps} | sft_loss={avg_sft:.4f} | lm={avg_lm:.3f} | acc={row['acc']} ({row['wall_sec']:.0f}s)",
+                flush=True,
+            )
+            train_model.train()
+
+    # 3. Final full evaluation across all L_eval (cast bf16 on CUDA for parity)
+    model.eval()
+    final_eval = evaluate_stage3_suite(
+        model,
+        suite=suite,
+        bundle=bundle,
+        eval_lengths=eval_lengths,
+        n_eval=n_eval_final,
+        batch_size=min(32, sft_batch_size),
+        dict_k=16,
+        device=device,
+        fineweb_distractors=fineweb_distractors,
+        seed_offset=0,
+    )
+
+    # Extra Suite 3A-dict OOD dict size (K=32) + pure-lookup NOOP-only control (double dissociation!)
+    extra_eval: Dict[str, Any] = {}
+    if suite == "py_a5_dict":
+        extra_eval["dict_K32_ood"] = evaluate_stage3_suite(
+            model,
+            suite=suite,
+            bundle=bundle,
+            eval_lengths=[L for L in (16, 64, 96, 128, 192) if L in eval_lengths],
+            n_eval=n_eval_final,
+            batch_size=min(32, sft_batch_size),
+            dict_k=32,
+            device=device,
+            fineweb_distractors=fineweb_distractors,
+            seed_offset=33,
+        )
+        extra_eval["pure_lookup_noop_only"] = evaluate_stage3_suite(
+            model,
+            suite=suite,
+            bundle=bundle,
+            eval_lengths=[L for L in (16, 96, 128) if L in eval_lengths],
+            n_eval=n_eval_final,
+            batch_size=min(32, sft_batch_size),
+            dict_k=16,
+            noop_only=True,
+            device=device,
+            fineweb_distractors=fineweb_distractors,
+            seed_offset=44,
+        )
+
+    # 4. Suite 3C: Norm-preserving rank-1 Abelianization knockout (`I2b_rank1_normpres`, preserves all 15 v0 lanes!)
+    i2b_eval: Optional[Dict[str, Any]] = None
+    if isinstance(model, GradedGaugeBPETransformer124M) and getattr(model.cfg, "role3_mode", "so3") == "so3":
+        # Fit u1 calibration axes directly on held-out Stage-3 eval batches (so I2b finds the BEST 1D axis for this task!)
+        rng_cal = np.random.default_rng(123456)
+        cal_len = min(128, max(eval_lengths))
+        cal_batch = generate_stage3_batch(
+            suite=suite,
+            bundle=bundle,
+            batch_size=16,
+            l_min=cal_len,
+            l_max=cal_len,
+            rng=rng_cal,
+            dict_k=16,
+            device=device,
+            fineweb_distractors=fineweb_distractors,
+        )
+        n_L = model.cfg.n_layers
+        h_gr = model.blocks[0].attn.n_graded
+        n_blk = model.blocks[0].attn.n_na_blocks
+        grams = torch.zeros((n_L, h_gr, n_blk, 3, 3), dtype=torch.float64, device=device)
+
+        def _cap_om(li: int, om: torch.Tensor) -> None:
+            w = om.double()
+            grams[li] += torch.einsum("bhnti,bhntj->hnij", w, w)
+
+        with torch.no_grad(), graded_intervention_context(model, so3_mode="none", capture_omega_fn=_cap_om):
+            with amp:
+                model(cal_batch.x, last_only=True)
+        svd_task = uncentered_svd_metrics_from_gram(grams.cpu())
+        u1_task = svd_task["u1"]
+        cal_meta = {
+            "n_seqs": int(cal_batch.x.shape[0]),
+            "seq_len": int(cal_batch.x.shape[1]),
+            "global_rank23_energy": round(float(svd_task["rank23_energy"].mean().item()), 4),
+            "global_effective_rank": round(float(svd_task["effective_rank"].mean().item()), 4),
+        }
+
+        ko_lens = [L for L in (16, 64, 96, 128, 192) if L in eval_lengths]
+        with graded_intervention_context(model, so3_mode="rank1_normpres", u1_axes=u1_task, lam_vault=0.0):
+            i2b_main = evaluate_stage3_suite(
+                model,
+                suite=suite,
+                bundle=bundle,
+                eval_lengths=ko_lens,
+                n_eval=n_eval_final,
+                batch_size=min(32, sft_batch_size),
+                dict_k=16,
+                device=device,
+                fineweb_distractors=fineweb_distractors,
+                seed_offset=0,
+            )
+            i2b_noop = None
+            if suite == "py_a5_dict":
+                i2b_noop = evaluate_stage3_suite(
+                    model,
+                    suite=suite,
+                    bundle=bundle,
+                    eval_lengths=[L for L in (16, 96, 128) if L in eval_lengths],
+                    n_eval=n_eval_final,
+                    batch_size=min(32, sft_batch_size),
+                    dict_k=16,
+                    noop_only=True,
+                    device=device,
+                    fineweb_distractors=fineweb_distractors,
+                    seed_offset=44,
+                )
+        i2b_eval = {
+            "task_u1_cal_meta": cal_meta,
+            "I2b_rank1_normpres": i2b_main,
+            "I2b_pure_lookup_noop_only": i2b_noop,
+        }
+
+    # 5. Post-SFT Catastrophic Forgetting Audit
+    post_fw = (
+        evaluate_lm_loss_131m(model, val_fw_mm, seq_len=1024, batch_size=32, n_batches=40, device=device)
+        if val_fw_mm is not None
+        else None
+    )
+    post_py = eval_structured_code_fast(model, py_precomp, device=device) if py_precomp is not None else None
+
+    wall_sec = round(time.time() - t0, 2)
+    return {
+        "suite": suite,
+        "arm": getattr(model, "arm", "unknown"),
+        "steps": steps,
+        "lr_max": lr_max,
+        "l_train_range": [l_train_min, l_train_max],
+        "zeroshot_pre_sft": zeroshot_eval,
+        "training_curve": curve,
+        "final_eval": final_eval,
+        "extra_eval": extra_eval,
+        "knockout_I2b": i2b_eval,
+        "forgetting_audit": {
+            "pre_fw_1_31M": pre_fw,
+            "post_fw_1_31M": post_fw,
+            "delta_fw_nats": (
+                round(post_fw["val_loss_nats"] - pre_fw["val_loss_nats"], 4)
+                if (pre_fw and post_fw)
+                else None
+            ),
+            "pre_py": pre_py,
+            "post_py": post_py,
+            "delta_py_nats": (
+                round(post_py["code_all_nll"] - pre_py["code_all_nll"], 4)
+                if (pre_py and post_py)
+                else None
+            ),
+        },
+        "wall_sec": wall_sec,
+        "est_usd": round(wall_sec * H100_RATE_PER_SEC, 4),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Modal H100 Entrypoints
+# ---------------------------------------------------------------------------
+
+try:
+    import modal
+
+    HAS_MODAL = True
+except Exception:
+    HAS_MODAL = False
+
+
+if HAS_MODAL:
+    app = modal.App("gauge-rope-stage3-transfer")
+    data_vol = modal.Volume.from_name("state-gated-rope-fineweb-cache", create_if_missing=True)
+
+    image = (
+        modal.Image.debian_slim(python_version="3.11")
+        .pip_install("torch>=2.4.0", "triton>=3.0.0", "tiktoken", "numpy")
+        .add_local_python_source("gauge_rope")
+        .add_local_python_source("modal_gauge_124m")
+        .add_local_python_source("modal_autopsy_124m")
+    )
+
+    @app.function(image=image, gpu="H100", volumes={"/cache": data_vol}, timeout=3600)
+    def run_stage3_transfer_job(
+        arm: str,
+        suite: str,
+        lr_max: float,
+        seed: int = 0,
+        steps: int = 2000,
+        from_random_init: bool = False,
+        python_mix_frac: float = 0.15,
+    ) -> Dict[str, Any]:
+        """Run one full Stage 3 Seed-0 transfer job on H100 (SFT + OOD eval + I2b knockout + forgetting)."""
+        import tiktoken
+
+        torch.set_float32_matmul_precision("high")
+        data_vol.reload()
+        enc = tiktoken.get_encoding("gpt2")
+        bundle = build_stage3_token_bundle(enc)
+
+        cache_dir = Path("/cache/fineweb_edu_gpt2")
+        train_fw_mm = np.memmap(cache_dir / "train_505M.bin", dtype=np.uint16, mode="r")
+        train_py_mm = np.memmap(cache_dir / "train_python_85M_preflight.bin", dtype=np.uint16, mode="r")
+        val_fw_mm = np.memmap(cache_dir / "val_5M.bin", dtype=np.uint16, mode="r")
+        val_py_mm = np.memmap(cache_dir / "val_python_structured_2M.bin", dtype=np.uint16, mode="r")
+        indent_tables = build_bpe_indentation_tables(enc, enc.eot_token)
+        py_precomp = precompute_python_stratification_masks(val_py_mm, indent_tables, seq_len=1024, max_chunks=400)
+        fw_distractors = extract_fineweb_distractor_clauses(val_fw_mm, enc, n_clauses=256) if suite == "english_a5" else None
+
+        torch.manual_seed(seed)
+        np.random.seed(seed)
+
+        if from_random_init:
+            model = build_124m_model(arm).to(device="cuda", dtype=torch.float32)
+            ckpt_label = "random_init"
+        else:
+            mix_tag = f"_py{int(round(python_mix_frac * 100))}" if python_mix_frac > 0.0 else ""
+            ckpt_path = Path(f"/cache/gauge_checkpoints/{arm}_124m{mix_tag}_7630steps_s{seed}.pt")
+            if not ckpt_path.exists():
+                raise FileNotFoundError(f"Missing Stage 2 checkpoint: {ckpt_path}")
+            # Load in fp32 master weights for clean SFT under bf16 autocast!
+            model = load_saved_gauge_checkpoint(ckpt_path, device="cuda", dtype=torch.float32)
+            ckpt_label = str(ckpt_path)
+
+        res = run_stage3_sft_core(
+            model=model,
+            suite=suite,
+            bundle=bundle,
+            train_fw_mm=train_fw_mm,
+            train_py_mm=train_py_mm,
+            val_fw_mm=val_fw_mm,
+            py_precomp=py_precomp,
+            steps=steps,
+            lr_max=lr_max,
+            sft_batch_size=32,
+            lm_batch_size=8,
+            lm_replay_weight=0.25 if not from_random_init else 0.0,
+            l_train_min=4,
+            l_train_max=20,
+            eval_lengths=DEFAULT_EVAL_LENGTHS,
+            eval_every=500,
+            n_eval_mid=128,
+            n_eval_final=256,
+            device="cuda",
+            seed=seed,
+            fineweb_distractors=fw_distractors,
+            use_compile=True,
+        )
+        res["init_source"] = ckpt_label
+        res["from_random_init"] = from_random_init
+        res["seed"] = seed
+        res["sanity_floors_L96"] = compute_non_learned_sanity_floors(suite, bundle, l_eval=96, n_eval=512)
+        res["gpu"] = torch.cuda.get_device_name(0)
+
+        # Save result JSON to volume too
+        out_dir = Path("/cache/gauge_results/stage3")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        tag = f"{arm}_{'rand' if from_random_init else 'pre'}_{suite}_lr{lr_max:.0e}_s{seed}"
+        (out_dir / f"{tag}.json").write_text(json.dumps(res, indent=2))
+        data_vol.commit()
+        return res
+
+    @app.local_entrypoint()
+    def main(
+        mode: str = "lr-sweep",
+        seed: int = 0,
+        steps: int = 2000,
+        arm_lrs: str = "",
+        suites: str = "py_a5_dict,english_a5",
+    ) -> None:
+        out_dir = _REPO_DIR / "results"
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        if mode == "lr-sweep":
+            # Phase 3.1: symmetric 2-LR sweep {1e-4, 3e-4} on py_a5_pure across all 3 Stage-2 s0 checkpoints
+            jobs = [(arm, "py_a5_pure", lr, seed, steps, False, 0.15) for arm in STAGE3_ARMS for lr in (1e-4, 3e-4)]
+            print(f"Launching {len(jobs)} parallel Stage 3.1 LR-sweep jobs on H100 (py_a5_pure, {steps} steps)...", flush=True)
+            results = list(run_stage3_transfer_job.starmap(jobs))
+            out_p = out_dir / f"stage3_lr_sweep_py_a5_pure_s{seed}.json"
+            out_p.write_text(json.dumps(results, indent=2))
+
+            print("\n=== Stage 3.1 LR Sweep Summary (py_a5_pure, Unrestricted 50k-Vocab Top-1) ===")
+            total_usd = 0.0
+            for r in results:
+                fe = r["final_eval"]
+                ko = r["knockout_I2b"]["I2b_rank1_normpres"] if r["knockout_I2b"] else None
+                ko_s = f" | I2b(L96/L128)={ko['L96']['final_acc']:.3f}/{ko['L128']['final_acc']:.3f}" if ko else ""
+                dfw = r["forgetting_audit"]["delta_fw_nats"]
+                total_usd += r["est_usd"]
+                print(
+                    f"  {r['arm']:30s} lr={r['lr_max']:.0e} | "
+                    f"L16={fe['L16']['final_acc']:.3f} L32={fe['L32']['final_acc']:.3f} L64={fe['L64']['final_acc']:.3f} "
+                    f"L96={fe['L96']['final_acc']:.3f} L128={fe['L128']['final_acc']:.3f} L192={fe['L192']['final_acc']:.3f}"
+                    f"{ko_s} | dFW={dfw:+.4f} (${r['est_usd']:.2f})"
+                )
+            print(f"Total Phase 3.1 H100 cost: ${total_usd:.2f} | Saved -> {out_p}")
+            return
+
+        if mode == "full-poc":
+            if not arm_lrs:
+                raise ValueError("Pass --arm-lrs 'arm1=lr1,arm2=lr2,arm3=lr3'")
+            lr_map: Dict[str, float] = {}
+            for pair in arm_lrs.split(","):
+                k, v = pair.strip().split("=")
+                lr_map[k.strip()] = float(v.strip())
+            suite_list = [s.strip() for s in suites.split(",") if s.strip()]
+            for s in suite_list:
+                if s not in VALID_STAGE3_SUITES:
+                    raise ValueError(f"Unknown suite {s!r}")
+
+            jobs: List[Tuple[Any, ...]] = []
+            # Pretrained arms on requested suites
+            for s in suite_list:
+                for arm in STAGE3_ARMS:
+                    jobs.append((arm, s, lr_map[arm], seed, steps, False, 0.15))
+            # Random-init 124M SO(3) control on py_a5_pure + all requested suites
+            rand_suites = list(dict.fromkeys(["py_a5_pure"] + suite_list))
+            for s in rand_suites:
+                jobs.append(("split_pure_so3_dekker_60_4", s, lr_map["split_pure_so3_dekker_60_4"], seed, steps, True, 0.15))
+
+            print(f"Launching {len(jobs)} parallel Stage 3.2 PoC jobs on H100 ({steps} steps)...", flush=True)
+            results = list(run_stage3_transfer_job.starmap(jobs))
+            out_p = out_dir / f"stage3_poc_suites_s{seed}.json"
+            out_p.write_text(json.dumps(results, indent=2))
+
+            print("\n=== Stage 3.2 PoC Suites Summary (Unrestricted 50k-Vocab Top-1) ===")
+            total_usd = 0.0
+            for r in results:
+                fe = r["final_eval"]
+                ko = r["knockout_I2b"]["I2b_rank1_normpres"] if r["knockout_I2b"] else None
+                ko_s = f" | I2b(L96/L128)={ko['L96']['final_acc']:.3f}/{ko['L128']['final_acc']:.3f}" if ko else ""
+                tag = "rand" if r["from_random_init"] else "pre "
+                dfw = r["forgetting_audit"]["delta_fw_nats"]
+                dfw_s = f"{dfw:+.4f}" if dfw is not None else "n/a"
+                total_usd += r["est_usd"]
+                print(
+                    f"  [{tag}] {r['suite']:10s} | {r['arm']:30s} lr={r['lr_max']:.0e} | "
+                    f"L16={fe['L16']['final_acc']:.3f} L64={fe['L64']['final_acc']:.3f} "
+                    f"L96={fe['L96']['final_acc']:.3f} L128={fe['L128']['final_acc']:.3f} L192={fe['L192']['final_acc']:.3f}"
+                    f"{ko_s} | dFW={dfw_s} (${r['est_usd']:.2f})"
+                )
+            print(f"Total Phase 3.2 H100 cost: ${total_usd:.2f} | Saved -> {out_p}")
+            return
+
+        raise ValueError(f"Unknown mode {mode!r}; expected 'lr-sweep' or 'full-poc'")

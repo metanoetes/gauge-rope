@@ -1,0 +1,170 @@
+"""Mandatory $0 local CPU pre-flight unit tests for Stage 3 Real-BPE 124M Stateful Transfer (`S3-G0`)."""
+
+from __future__ import annotations
+
+import numpy as np
+import tiktoken
+import torch
+
+from gauge_rope.graded_124m import (
+    STANDARD_ROPE_124M_ARM,
+    GradedGauge124MConfig,
+    StandardRoPE124MConfig,
+)
+from gauge_rope.stage3_transfer import (
+    A5_GENERATORS,
+    A5_IDENTITY,
+    A5_SLOT0,
+    A5_STATE_TO_ID,
+    A5_STATES,
+    A5_TRANS,
+    VALID_STAGE3_SUITES,
+    build_stage3_token_bundle,
+    compose_perm,
+    compute_non_learned_sanity_floors,
+    generate_stage3_batch,
+)
+from modal_gauge_124m import build_124m_model
+from modal_stage3_transfer import run_stage3_sft_core
+
+
+def test_a5_group_closure_and_even_parity() -> None:
+    """Verify the 5 generators are even permutations generating all 60 elements of A_5 with exact associative table."""
+    assert len(A5_STATES) == 60
+    assert A5_STATE_TO_ID[A5_IDENTITY] == 0
+
+    # Check even parity of every state (inversion count % 2 == 0)
+    for st in A5_STATES:
+        inv = sum(1 for i in range(5) for j in range(i + 1, 5) if st[i] > st[j])
+        assert inv % 2 == 0, f"Odd permutation found in A_5: {st}"
+
+    # Verify non-commutativity of generators 0 and 1: (0 1 2) and (1 2 3)
+    ab = compose_perm(A5_GENERATORS[0], A5_GENERATORS[1])
+    ba = compose_perm(A5_GENERATORS[1], A5_GENERATORS[0])
+    assert ab != ba
+
+    # Verify slot-0 distribution across all 60 A_5 elements is perfectly uniform (12 each!)
+    counts = np.bincount(A5_SLOT0, minlength=5)
+    assert np.array_equal(counts, np.array([12, 12, 12, 12, 12]))
+    assert A5_TRANS.shape == (60, 6)
+
+
+def test_stage3_bpe_token_budgets_zero_leakage_and_sanity_floors() -> None:
+    """Verify every suite fits strictly <= 1024 BPE tokens up to L=192, has zero leakage, and calibrated sanity floors."""
+    enc = tiktoken.get_encoding("gpt2")
+    bundle = build_stage3_token_bundle(enc)
+
+    for suite in VALID_STAGE3_SUITES:
+        rng = np.random.default_rng(42)
+        for L in (16, 64, 96, 128, 192):
+            for dk in (16, 32) if suite == "py_a5_dict" else (16,):
+                b = generate_stage3_batch(
+                    suite=suite,
+                    bundle=bundle,
+                    batch_size=16,
+                    l_min=L,
+                    l_max=L,
+                    rng=rng,
+                    dict_k=dk,
+                    distractor_prob=0.12 if L <= 128 else 0.04,
+                    max_seq_len=1024,
+                    device="cpu",
+                )
+                assert b.x.shape[1] <= 1024, f"{suite} L={L} K={dk} exceeded 1024 BPE tokens: {b.x.shape[1]}"
+                # Verify final_pos matches exact final supervised position and exact target!
+                for bi in range(16):
+                    fp = int(b.final_pos[bi].item())
+                    ft = int(b.final_target[bi].item())
+                    assert int(b.y[bi, fp].item()) == ft
+                    # No supervised target after final_pos
+                    assert (b.y[bi, fp + 1 :] == -100).all()
+                    # Zero CoT leakage: for py_a5_pure, target word NEVER appears anywhere in x!
+                    if suite == "py_a5_pure":
+                        assert not (b.x[bi] == ft).any(), f"Target token {ft} leaked into py_a5_pure input!"
+                    else:
+                        # For py_a5_dict and english_a5, target word appears ONLY in the initial binding prefix, NEVER after moves start!
+                        # Check last move segment contains zero target tokens
+                        assert int(b.x[bi, fp].item()) != ft
+                        # Target must be in the valid in-context pool
+                        assert ft in b.valid_pool_ids[bi]
+
+        # Sanity floor check at L=96
+        floors = compute_non_learned_sanity_floors(suite, bundle, l_eval=96, n_eval=256)
+        if suite == "py_a5_pure":
+            assert floors["uniform_in_context_chance"] < 0.02
+            assert floors["copy_init_acc"] < 0.08 and floors["last_move_unigram_acc"] < 0.08
+        elif suite == "py_a5_dict":
+            assert abs(floors["uniform_in_context_chance"] - 1.0 / 16.0) < 1e-3
+            assert floors["copy_init_acc"] < 0.15 and floors["last_move_unigram_acc"] < 0.15
+        else:
+            assert abs(floors["uniform_in_context_chance"] - 0.20) < 1e-3
+            assert floors["copy_init_acc"] < 0.30 and floors["last_move_unigram_acc"] < 0.30
+
+    # Verify py_a5_dict pure-lookup NOOP-only control always keeps state 0!
+    b_noop = generate_stage3_batch(
+        suite="py_a5_dict",
+        bundle=bundle,
+        batch_size=8,
+        l_min=64,
+        l_max=64,
+        rng=np.random.default_rng(7),
+        noop_only=True,
+        device="cpu",
+    )
+    assert torch.equal(b_noop.final_target, b_noop.init_target)
+
+
+def test_stage3_mini_sft_and_i2b_knockout_end_to_end_cpu() -> None:
+    """Verify Stage 3 SFT loop, LM replay, OOD eval, and I2b_rank1_normpres knockout run cleanly across all 3 arms on CPU."""
+    enc = tiktoken.get_encoding("gpt2")
+    bundle = build_stage3_token_bundle(enc)
+    torch.manual_seed(11)
+
+    # Small vocab=50304 2L/256d models so exact GPT-2 BPE token IDs work unmodified!
+    cfg_so3 = GradedGauge124MConfig(
+        vocab_size=50304, d_model=128, n_heads=2, n_vault=0, n_abelian=1, n_na_blocks=15,
+        n_layers=2, base_d_ff=256, vault_lambda=0.0, cap_slow_na_lam=True, role3_mode="so3", param_match=False,
+    )
+    cfg_tw = GradedGauge124MConfig(
+        vocab_size=50304, d_model=128, n_heads=2, n_vault=0, n_abelian=1, n_na_blocks=15,
+        n_layers=2, base_d_ff=256, vault_lambda=0.0, cap_slow_na_lam=True, role3_mode="abelian_twin", param_match=False,
+    )
+    cfg_rp = StandardRoPE124MConfig(vocab_size=50304, d_model=128, n_heads=2, n_layers=2, d_ff=256)
+
+    for arm, cfg, suite in (
+        ("split_pure_so3_dekker_60_4", cfg_so3, "py_a5_dict"),
+        ("split_abelian_twin_dekker_60_4", cfg_tw, "py_a5_pure"),
+        (STANDARD_ROPE_124M_ARM, cfg_rp, "english_a5"),
+    ):
+        m = build_124m_model(arm, cfg)
+        res = run_stage3_sft_core(
+            model=m,
+            suite=suite,
+            bundle=bundle,
+            train_fw_mm=None,
+            train_py_mm=None,
+            val_fw_mm=None,
+            py_precomp=None,
+            steps=2,
+            lr_max=3e-4,
+            sft_batch_size=4,
+            lm_batch_size=0,
+            lm_replay_weight=0.0,
+            l_train_min=4,
+            l_train_max=8,
+            eval_lengths=(8, 16),
+            eval_every=2,
+            n_eval_mid=4,
+            n_eval_final=4,
+            device="cpu",
+            seed=0,
+            use_compile=False,
+        )
+        assert "L8" in res["final_eval"] and "L16" in res["final_eval"]
+        assert 0.0 <= res["final_eval"]["L16"]["final_acc"] <= 1.0
+        if arm == "split_pure_so3_dekker_60_4":
+            assert res["knockout_I2b"] is not None
+            assert "L16" in res["knockout_I2b"]["I2b_rank1_normpres"]
+            assert "L16" in res["knockout_I2b"]["I2b_pure_lookup_noop_only"]
+        else:
+            assert res["knockout_I2b"] is None
