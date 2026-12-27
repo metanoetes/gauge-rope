@@ -592,7 +592,7 @@ if HAS_TRITON:
                 else:
                     # 100% Head-Pure SO(3)+1: zero SO(2) trig; Dekker Q/K on ch 60..63, raw copy V on ch 60..63
                     mask_dek = mask & is_dekker
-                    s_tile = tl.full([BLOCK_T, 32], s_bf16, dtype=tl.float32)
+                    s_tile = tl.zeros([BLOCK_T, 32], dtype=tl.float32) + s_bf16
                     tl.store(Q_ptr + out_row + qk_off, -z_pair, mask=mask_dek)
                     tl.store(Q_ptr + out_row + qk_off + 1, s_tile, mask=mask_dek)
                     tl.store(K_ptr + out_row + qk_off, s_tile, mask=mask_dek)
@@ -1710,7 +1710,7 @@ def _graded_out_64_bwd_op(
         dx = torch.empty_like(x_c)
         dgl = torch.empty_like(gl_c)
         dc = torch.empty_like(c_c)
-        BLOCK_T = 32
+        BLOCK_T = 16 if na_lanes == 16 else 32
         _graded_out_64_bwd_kernel[(B * H, triton.cdiv(T, BLOCK_T))](
             dy_c,
             x_c,
@@ -1893,13 +1893,14 @@ class GradedGaugeAttention124M(nn.Module):
 
         # Role-3 zero-base generator projection:
         #   - "so3":          n_graded x n_na_blocks x 3 (axis-angle in su(2), std = 0.12 / sqrt(d))
-        #   - "abelian_twin": n_graded x (2 * n_na_blocks) (per-plane SO(2) angles, std = 0.24 / sqrt(d) matching 2x conjugation scale)
+        #   - "abelian_twin": n_graded x (2 * n_na_blocks) (per-plane SO(2) angles, std = 0.24*sqrt(2)/sqrt(d)
+        #                     matching SO(3)+1 initial per-step unit-vector displacement including 3D Gaussian norm)
         if role3_mode == "so3":
             self.axis_proj = nn.Linear(d_model, self.n_graded * self.n_na_blocks * 3, bias=False)
             nn.init.normal_(self.axis_proj.weight, mean=0.0, std=0.12 / math.sqrt(d_model))
         else:
             self.axis_proj = nn.Linear(d_model, self.n_graded * (2 * self.n_na_blocks), bias=False)
-            nn.init.normal_(self.axis_proj.weight, mean=0.0, std=0.24 / math.sqrt(d_model))
+            nn.init.normal_(self.axis_proj.weight, mean=0.0, std=(0.24 * math.sqrt(2.0)) / math.sqrt(d_model))
 
         # Full log-spaced 32 rotary frequencies (preserved in fp32 across _apply!)
         inv_freq = 1.0 / (rope_base ** (torch.arange(0, 64, 2, dtype=torch.float32) / 64.0))
@@ -2629,7 +2630,11 @@ def compute_graded_124m_matched_dff(cfg: GradedGauge124MConfig, arm: str) -> int
             )
         total_delta += p_arm - p_std_attn
     dff = int(math.floor(cfg.base_d_ff - total_delta / float(cfg.n_layers * 2 * cfg.d_model)))
-    if dff % 2 == 1:
+    # Align Stage-2 Layout-C/Twin arms to multiples of 16 for H100 128-bit bf16 WGMMA fast paths;
+    # keep legacy even alignment for Stage-1/pilot checkpoints so existing saved weights stay 100% loadable.
+    if arm in ("split_pure_so3_dekker_60_4", "split_abelian_twin_dekker_60_4"):
+        dff = (dff // 16) * 16
+    elif dff % 2 == 1:
         dff -= 1
     return max(64, dff)
 
@@ -2671,7 +2676,7 @@ class GradedGaugeBPETransformer124M(nn.Module):
         self.lm_head.weight = self.tok_emb.weight  # Weight-tied embeddings (Paper-1 parity)
 
         self.apply(self._init_weights)
-        axis_std = (0.24 if eff_role3 == "abelian_twin" else 0.12) / math.sqrt(cfg.d_model)
+        axis_std = ((0.24 * math.sqrt(2.0)) if eff_role3 == "abelian_twin" else 0.12) / math.sqrt(cfg.d_model)
         for blk in self.blocks:
             nn.init.normal_(blk.attn.o_proj.weight, mean=0.0, std=0.02 / math.sqrt(2.0 * cfg.n_layers))
             nn.init.normal_(blk.mlp[2].weight, mean=0.0, std=0.02 / math.sqrt(2.0 * cfg.n_layers))
@@ -2816,6 +2821,9 @@ class StandardRoPEAttention124M(nn.Module):
         self.d_model = d_model
         self.n_heads = n_heads
         self.d_head = d_model // n_heads
+        self.rope_base = float(rope_base)
+        self.rope_scaling_mode: str = "none"
+        self.rope_orig_max_len: int = 1024
         self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)
         self.o_proj = nn.Linear(d_model, d_model, bias=False)
         inv_freq = 1.0 / (rope_base ** (torch.arange(0, self.d_head, 2, dtype=torch.float32) / self.d_head))
@@ -2831,13 +2839,65 @@ class StandardRoPEAttention124M(nn.Module):
                 self.inv_freq = self.inv_freq.to(dtype=torch.float32)
         return ret
 
-    def _rot_qk(self, q: torch.Tensor, k: torch.Tensor, start_pos: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    def _scaled_inv_freq(self, seq_len: int) -> Tuple[torch.Tensor, float]:
+        if self.rope_scaling_mode == "none" or seq_len <= self.rope_orig_max_len:
+            return self.inv_freq.float(), 1.0
+        scale = float(seq_len) / float(self.rope_orig_max_len)
+        if self.rope_scaling_mode == "dynamic_ntk":
+            ntk_base = self.rope_base * (scale ** (self.d_head / max(2, self.d_head - 2)))
+            eff_freq = 1.0 / (
+                ntk_base ** (torch.arange(0, self.d_head, 2, device=self.inv_freq.device, dtype=torch.float32) / self.d_head)
+            )
+            return eff_freq, 1.0
+        if self.rope_scaling_mode == "yarn":
+            inv_f = self.inv_freq.float()
+            wavelengths = 2.0 * math.pi / inv_f
+            rotations = float(self.rope_orig_max_len) / wavelengths
+            ramp = ((rotations - 1.0) / (32.0 - 1.0)).clamp(0.0, 1.0)
+            eff_freq = (1.0 - ramp) * (inv_f / scale) + ramp * inv_f
+            mscale = 0.1 * math.log(scale) + 1.0
+            return eff_freq, mscale
+        raise ValueError(f"Unknown rope_scaling_mode: {self.rope_scaling_mode!r}")
+
+    def _dynamic_angles_and_mscale(
+        self, start_pos: int, T: int, device: torch.device
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        pos = torch.arange(start_pos, start_pos + T, device=device, dtype=torch.float32)
+        scales = ((pos + 1.0) / float(self.rope_orig_max_len)).clamp(min=1.0)
+        p_idx = torch.arange(0, self.d_head, 2, device=device, dtype=torch.float32) / float(self.d_head)
+        if self.rope_scaling_mode == "true_dynamic_ntk":
+            ntk_bases = self.rope_base * (scales ** (self.d_head / max(2, self.d_head - 2)))
+            eff_freqs = 1.0 / (ntk_bases.unsqueeze(-1) ** p_idx.unsqueeze(0))
+            angles = (pos.unsqueeze(-1) * eff_freqs).view(1, 1, T, -1)
+            mscale = torch.ones((1, 1, T, 1), device=device, dtype=torch.float32)
+            return angles, mscale
+        inv_f = self.inv_freq.float()
+        wavelengths = 2.0 * math.pi / inv_f
+        rotations = float(self.rope_orig_max_len) / wavelengths
+        ramp = ((rotations - 1.0) / (32.0 - 1.0)).clamp(0.0, 1.0).unsqueeze(0)
+        base_f = inv_f.unsqueeze(0)
+        eff_freqs = (1.0 - ramp) * (base_f / scales.unsqueeze(-1)) + ramp * base_f
+        angles = (pos.unsqueeze(-1) * eff_freqs).view(1, 1, T, -1)
+        mscale = torch.where(scales > 1.0, 0.1 * torch.log(scales) + 1.0, torch.ones_like(scales)).view(1, 1, T, 1)
+        return angles, mscale
+
+    def _rot_qk(
+        self, q: torch.Tensor, k: torch.Tensor, start_pos: int, total_seq_len: Optional[int] = None
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
         T = q.shape[2]
+        if self.rope_scaling_mode in ("true_dynamic_ntk", "true_dynamic_yarn"):
+            ang, ms = self._dynamic_angles_and_mscale(start_pos, T, q.device)
+            c_p, s_p = torch.cos(ang), torch.sin(ang)
+            q_r = (apply_rotary(q.float(), c_p, s_p) * ms).to(q.dtype)
+            k_r = (apply_rotary(k.float(), c_p, s_p) * ms).to(k.dtype)
+            return q_r, k_r
+        eff_len = total_seq_len if total_seq_len is not None else (start_pos + T)
+        eff_freq, mscale = self._scaled_inv_freq(eff_len)
         pos = torch.arange(start_pos, start_pos + T, device=q.device, dtype=torch.float32).view(1, 1, T, 1)
-        ang = pos * self.inv_freq.float().view(1, 1, 1, -1)
+        ang = pos * eff_freq.view(1, 1, 1, -1)
         c_p, s_p = torch.cos(ang), torch.sin(ang)
-        q_r = apply_rotary(q.float(), c_p, s_p).to(q.dtype)
-        k_r = apply_rotary(k.float(), c_p, s_p).to(k.dtype)
+        q_r = (apply_rotary(q.float(), c_p, s_p) * mscale).to(q.dtype)
+        k_r = (apply_rotary(k.float(), c_p, s_p) * mscale).to(k.dtype)
         return q_r, k_r
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -2847,7 +2907,7 @@ class StandardRoPEAttention124M(nn.Module):
         q = qkv[:, :, 0].transpose(1, 2)
         k = qkv[:, :, 1].transpose(1, 2)
         v = qkv[:, :, 2].transpose(1, 2)
-        q, k = self._rot_qk(q, k, start_pos=0)
+        q, k = self._rot_qk(q, k, start_pos=0, total_seq_len=T)
         out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
         return self.o_proj(out.transpose(1, 2).contiguous().view(B, T, D))
 
@@ -2873,7 +2933,7 @@ class StandardRoPEAttention124M(nn.Module):
         q = qkv[:, :, 0].transpose(1, 2)
         k = qkv[:, :, 1].transpose(1, 2)
         v = qkv[:, :, 2].transpose(1, 2)
-        q, k = self._rot_qk(q, k, start_pos=start_pos)
+        q, k = self._rot_qk(q, k, start_pos=start_pos, total_seq_len=max(end_pos, k_cache.shape[2]))
         k_cache[:, :, start_pos:end_pos, :] = k
         v_cache[:, :, start_pos:end_pos, :] = v
         if start_pos == 0 and T > 1:
@@ -2960,7 +3020,13 @@ class StandardRoPEBPETransformer124M(nn.Module):
         _ = enabled
 
     def set_rope_scaling(self, mode: str = "none", orig_max_len: int = 1024) -> None:
-        _ = (mode, orig_max_len)
+        if mode not in ("none", "dynamic_ntk", "yarn", "true_dynamic_ntk", "true_dynamic_yarn"):
+            raise ValueError(f"Unknown rope_scaling_mode: {mode!r}")
+        if isinstance(orig_max_len, bool) or not isinstance(orig_max_len, int) or orig_max_len < 1:
+            raise ValueError(f"orig_max_len must be a positive int, got {orig_max_len!r}")
+        for blk in self.blocks:
+            blk.attn.rope_scaling_mode = mode
+            blk.attn.rope_orig_max_len = orig_max_len
 
     def init_kv_cache(
         self,

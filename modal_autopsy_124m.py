@@ -204,6 +204,7 @@ def _make_wrapped_attn_forward(
             capture_gl_fn(layer_idx, g_l_na.detach().float())
 
         eff_split = bool(attn.split_bf16 and qkv.dtype == torch.bfloat16)
+        native_vault_dekker = bool(getattr(attn, "vault_lambda", 0.0) > 0.0)
         q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
             qkv,
             g_l_na,
@@ -214,6 +215,7 @@ def _make_wrapped_attn_forward(
             attn.n_abelian,
             attn.n_na_blocks,
             eff_split,
+            native_vault_dekker,
         )
         if lam_vault > 0.0 and attn.n_vault > 0:
             q_64, k_64 = apply_vault_dekker_decay_60_4(
@@ -738,10 +740,15 @@ def summarize_learned_parameters(model: GradedGaugeBPETransformer124M) -> List[D
         w_ax = attn.axis_proj.weight.detach().float().view(attn.n_graded, attn.n_na_blocks, 3, attn.d_model)
         head_frob = torch.linalg.vector_norm(w_ax.reshape(attn.n_graded, -1), dim=-1).cpu().tolist()
         block_frob = torch.linalg.vector_norm(w_ax.reshape(attn.n_graded, attn.n_na_blocks, -1), dim=-1).cpu().tolist()
+        total_frob = float(torch.linalg.vector_norm(w_ax).item())
+        init_frob = 0.12 * math.sqrt(float(attn.n_graded * attn.n_na_blocks * 3))
         row: Dict[str, Any] = {
             "layer": li,
             "clock_mode": attn.clock_mode,
             "lambdas_all_12": [round(float(x), 6) for x in lams],
+            "lambdas_vault": [round(float(x), 6) for x in lams[: attn.n_vault]],
+            "lambdas_abelian": [round(float(x), 6) for x in lams[attn.n_vault : attn.n_vault + attn.n_abelian]],
+            "lambdas_graded": [round(float(x), 6) for x in lams[attn.n_vault + attn.n_abelian :]],
             "lambdas_abelian_5": [round(float(x), 6) for x in lams[attn.n_vault : attn.n_vault + attn.n_abelian]],
             "lambdas_graded_4": [round(float(x), 6) for x in lams[attn.n_vault + attn.n_abelian :]],
             "gammas": [round(float(x), 4) for x in gammas.detach().cpu().tolist()] if gammas is not None else None,
@@ -757,8 +764,12 @@ def summarize_learned_parameters(model: GradedGaugeBPETransformer124M) -> List[D
             ),
             "eps_ab": [round(float(x), 4) for x in eps_ab.detach().cpu().tolist()],
             "eps_na": [round(float(x), 4) for x in eps_na.detach().cpu().tolist()],
+            "axis_proj_head_frob": [round(float(x), 4) for x in head_frob],
             "axis_proj_head_frob_4": [round(float(x), 4) for x in head_frob],
-            "axis_proj_total_frob": round(float(torch.linalg.vector_norm(w_ax).item()), 4),
+            "axis_proj_total_frob": round(total_frob, 4),
+            "axis_proj_init_frob": round(init_frob, 4),
+            "axis_proj_frob_ratio_vs_init": round(total_frob / max(1e-8, init_frob), 3),
+            "axis_proj_block_frob": [[round(float(v), 4) for v in hrow] for hrow in block_frob],
             "axis_proj_block_frob_4x5": [[round(float(v), 4) for v in hrow] for hrow in block_frob],
         }
         rows.append(row)
@@ -1577,45 +1588,47 @@ if HAS_MODAL:
             return out_c
 
         part_b["baseline"] = _eval_condition(
-            "baseline", so3_mode="none", lam_vault=0.0, also_unbatched_lambada=True
+            "baseline", so3_mode="none", lam_vault=0.0, also_unbatched_lambada=False
         )
         part_b["I1_zero_so3"] = _eval_condition("I1_zero_so3", so3_mode="zero", lam_vault=0.0)
         part_b["I2a_rank1_proj"] = _eval_condition("I2a_rank1_proj", so3_mode="rank1_proj", lam_vault=0.0)
         part_b["I2b_rank1_normpres"] = _eval_condition(
             "I2b_rank1_normpres", so3_mode="rank1_normpres", lam_vault=0.0
         )
-        part_b["I3_vault_decay_5e4"] = _eval_condition(
-            "I3_vault_decay_5e4", so3_mode="none", lam_vault=0.0005
-        )
-        part_b["I3_vault_decay_2e4"] = _eval_condition(
-            "I3_vault_decay_2e4", so3_mode="none", lam_vault=0.0002
-        )
-        part_b["I1_plus_I3_5e4"] = _eval_condition(
-            "I1_plus_I3_5e4",
-            so3_mode="zero",
-            lam_vault=0.0005,
-            run_core=False,
-            run_python=False,
-            run_doc16k=True,
-            run_stream16k=True,
-        )
-        part_b["I1_plus_I3_2e4"] = _eval_condition(
-            "I1_plus_I3_2e4",
-            so3_mode="zero",
-            lam_vault=0.0002,
-            run_core=False,
-            run_python=False,
-            run_doc16k=True,
-            run_stream16k=True,
-        )
+        has_native_vault = bool(getattr(model.cfg, "vault_lambda", 0.0) > 0.0)
+        if not has_native_vault:
+            part_b["I3_vault_decay_5e4"] = _eval_condition(
+                "I3_vault_decay_5e4", so3_mode="none", lam_vault=0.0005
+            )
+            part_b["I3_vault_decay_2e4"] = _eval_condition(
+                "I3_vault_decay_2e4", so3_mode="none", lam_vault=0.0002
+            )
+            part_b["I1_plus_I3_5e4"] = _eval_condition(
+                "I1_plus_I3_5e4",
+                so3_mode="zero",
+                lam_vault=0.0005,
+                run_core=False,
+                run_python=False,
+                run_doc16k=True,
+                run_stream16k=True,
+            )
+            part_b["I1_plus_I3_2e4"] = _eval_condition(
+                "I1_plus_I3_2e4",
+                so3_mode="zero",
+                lam_vault=0.0002,
+                run_core=False,
+                run_python=False,
+                run_doc16k=True,
+                run_stream16k=True,
+            )
         part_b["wall_sec"] = round(time.time() - t_b0, 2)
         print(f"[Part B] Complete in {part_b['wall_sec']:.1f}s", flush=True)
 
         # ------------------------------------------------------------------
-        # PART C: Vault-Decay Test on Frozen 16k KV Overwrite Recall
+        # PART C: Frozen 16k KV Overwrite Recall (and I2b / I3 tests)
         # ------------------------------------------------------------------
         t_c0 = time.time()
-        print("\n[Part C] Running frozen-clock 16k KV overwrite recall probe & vault-decay tests...", flush=True)
+        print("\n[Part C] Running frozen-clock 16k KV overwrite recall probe...", flush=True)
 
         t_p1 = time.time()
         m_probe_std, kv_base = run_frozen_clock_probe_and_long_kv_eval(
@@ -1640,10 +1653,11 @@ if HAS_MODAL:
         )
 
         posthoc_results: Dict[str, Any] = {}
-        for tag, lam_v in (("posthoc_I3_lam5e4", 0.0005), ("posthoc_I3_lam2e4", 0.0002)):
+        if has_native_vault:
+            # Native vault_lambda already trained in: test I2b rank-1 Abelianization knockout on frozen 16k KV!
             tp = time.time()
-            with graded_intervention_context(m_probe_std, so3_mode="none", lam_vault=lam_v):
-                kv_ph = evaluate_bpe_long_context_kv(
+            with graded_intervention_context(m_probe_std, so3_mode="rank1_normpres", u1_axes=u1_cal_axes, lam_vault=0.0):
+                kv_i2b = evaluate_bpe_long_context_kv(
                     m_probe_std,
                     val_tokens=val_mm,
                     cue_bundle=cues,
@@ -1652,54 +1666,82 @@ if HAS_MODAL:
                     n_eval=128,
                     device="cuda",
                 )
-            kv_ph["lam_vault"] = lam_v
-            kv_ph["wall_sec"] = round(time.time() - tp, 2)
-            posthoc_results[tag] = kv_ph
+            kv_i2b["wall_sec"] = round(time.time() - tp, 2)
+            posthoc_results["posthoc_I2b_rank1_normpres"] = kv_i2b
             print(
-                f"  [Part C: {tag:18s}] ({kv_ph['wall_sec']:.1f}s) "
-                f"16k prose={kv_ph['T16384_prose_overwritten_acc']:.4f}/{kv_ph['T16384_prose_untouched_acc']:.4f} "
-                f"(stale={kv_ph['T16384_prose_overwritten_stale_err']:.4f}) | "
-                f"16k boil={kv_ph['T16384_boilerplate_overwritten_acc']:.4f}/{kv_ph['T16384_boilerplate_untouched_acc']:.4f} "
-                f"(stale={kv_ph['T16384_boilerplate_overwritten_stale_err']:.4f})",
+                f"  [Part C: posthoc_I2b_normp ] ({kv_i2b['wall_sec']:.1f}s) "
+                f"16k prose={kv_i2b['T16384_prose_overwritten_acc']:.4f}/{kv_i2b['T16384_prose_untouched_acc']:.4f} | "
+                f"16k boil={kv_i2b['T16384_boilerplate_overwritten_acc']:.4f}/{kv_i2b['T16384_boilerplate_untouched_acc']:.4f}",
                 flush=True,
             )
+            del m_probe_std
+            torch.cuda.empty_cache()
+            part_c = {
+                "baseline_native_vault": kv_base,
+                "posthoc_I2b_rank1_normpres": kv_i2b,
+                "wall_sec": round(time.time() - t_c0, 2),
+            }
+        else:
+            for tag, lam_v in (("posthoc_I3_lam5e4", 0.0005), ("posthoc_I3_lam2e4", 0.0002)):
+                tp = time.time()
+                with graded_intervention_context(m_probe_std, so3_mode="none", lam_vault=lam_v):
+                    kv_ph = evaluate_bpe_long_context_kv(
+                        m_probe_std,
+                        val_tokens=val_mm,
+                        cue_bundle=cues,
+                        seq_lengths=(1024, 16384),
+                        batch_size=16,
+                        n_eval=128,
+                        device="cuda",
+                    )
+                kv_ph["lam_vault"] = lam_v
+                kv_ph["wall_sec"] = round(time.time() - tp, 2)
+                posthoc_results[tag] = kv_ph
+                print(
+                    f"  [Part C: {tag:18s}] ({kv_ph['wall_sec']:.1f}s) "
+                    f"16k prose={kv_ph['T16384_prose_overwritten_acc']:.4f}/{kv_ph['T16384_prose_untouched_acc']:.4f} "
+                    f"(stale={kv_ph['T16384_prose_overwritten_stale_err']:.4f}) | "
+                    f"16k boil={kv_ph['T16384_boilerplate_overwritten_acc']:.4f}/{kv_ph['T16384_boilerplate_untouched_acc']:.4f} "
+                    f"(stale={kv_ph['T16384_boilerplate_overwritten_stale_err']:.4f})",
+                    flush=True,
+                )
 
-        del m_probe_std
-        torch.cuda.empty_cache()
+            del m_probe_std
+            torch.cuda.empty_cache()
 
-        t_p2 = time.time()
-        m_probe_i3, kv_probe_i3 = run_frozen_clock_probe_with_vault_decay(
-            unprobed_model=model,
-            train_tokens=train_mm,
-            val_tokens=val_mm,
-            cue_bundle=cues,
-            lam_vault=0.0005,
-            probe_steps=400,
-            seq_len=1024,
-            micro_batch_size=32,
-            eval_seq_lengths=(1024, 16384),
-            n_eval_kv=128,
-            device="cuda",
-        )
-        kv_probe_i3["wall_sec"] = round(time.time() - t_p2, 2)
-        print(
-            f"  [Part C: probe_with_I3_5e4 ] ({kv_probe_i3['wall_sec']:.1f}s) "
-            f"16k prose={kv_probe_i3['T16384_prose_overwritten_acc']:.4f}/{kv_probe_i3['T16384_prose_untouched_acc']:.4f} "
-            f"(stale={kv_probe_i3['T16384_prose_overwritten_stale_err']:.4f}) | "
-            f"16k boil={kv_probe_i3['T16384_boilerplate_overwritten_acc']:.4f}/{kv_probe_i3['T16384_boilerplate_untouched_acc']:.4f} "
-            f"(stale={kv_probe_i3['T16384_boilerplate_overwritten_stale_err']:.4f})",
-            flush=True,
-        )
-        del m_probe_i3
-        torch.cuda.empty_cache()
+            t_p2 = time.time()
+            m_probe_i3, kv_probe_i3 = run_frozen_clock_probe_with_vault_decay(
+                unprobed_model=model,
+                train_tokens=train_mm,
+                val_tokens=val_mm,
+                cue_bundle=cues,
+                lam_vault=0.0005,
+                probe_steps=400,
+                seq_len=1024,
+                micro_batch_size=32,
+                eval_seq_lengths=(1024, 16384),
+                n_eval_kv=128,
+                device="cuda",
+            )
+            kv_probe_i3["wall_sec"] = round(time.time() - t_p2, 2)
+            print(
+                f"  [Part C: probe_with_I3_5e4 ] ({kv_probe_i3['wall_sec']:.1f}s) "
+                f"16k prose={kv_probe_i3['T16384_prose_overwritten_acc']:.4f}/{kv_probe_i3['T16384_prose_untouched_acc']:.4f} "
+                f"(stale={kv_probe_i3['T16384_prose_overwritten_stale_err']:.4f}) | "
+                f"16k boil={kv_probe_i3['T16384_boilerplate_overwritten_acc']:.4f}/{kv_probe_i3['T16384_boilerplate_untouched_acc']:.4f} "
+                f"(stale={kv_probe_i3['T16384_boilerplate_overwritten_stale_err']:.4f})",
+                flush=True,
+            )
+            del m_probe_i3
+            torch.cuda.empty_cache()
 
-        part_c = {
-            "baseline": kv_base,
-            "posthoc_I3_lam5e4": posthoc_results["posthoc_I3_lam5e4"],
-            "posthoc_I3_lam2e4": posthoc_results["posthoc_I3_lam2e4"],
-            "probe_with_I3_lam5e4": kv_probe_i3,
-            "wall_sec": round(time.time() - t_c0, 2),
-        }
+            part_c = {
+                "baseline": kv_base,
+                "posthoc_I3_lam5e4": posthoc_results["posthoc_I3_lam5e4"],
+                "posthoc_I3_lam2e4": posthoc_results["posthoc_I3_lam2e4"],
+                "probe_with_I3_lam5e4": kv_probe_i3,
+                "wall_sec": round(time.time() - t_c0, 2),
+            }
         print(f"[Part C] Complete in {part_c['wall_sec']:.1f}s", flush=True)
 
         total_wall = round(time.time() - t_start, 2)
@@ -1709,6 +1751,10 @@ if HAS_MODAL:
             "meta": {
                 "checkpoint": str(ckpt),
                 "arm": model.arm,
+                "vault_lambda": float(getattr(model.cfg, "vault_lambda", 0.0)),
+                "n_vault": model.cfg.n_vault,
+                "n_abelian": model.cfg.n_abelian,
+                "n_na_blocks": model.cfg.n_na_blocks,
                 "params": model.count_parameters(),
                 "d_ff": model.d_ff,
                 "gpu": gpu_name,
@@ -1731,11 +1777,13 @@ if HAS_MODAL:
     def main(
         ckpt_path: str = DEFAULT_CKPT_PATH,
         vol_result_path: str = DEFAULT_VOL_RESULT_PATH,
+        local_result_path: str = "",
     ) -> None:
         res = run_autopsy_124m_h100.remote(ckpt_path=ckpt_path, vol_result_path=vol_result_path)
-        DEFAULT_LOCAL_RESULT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        DEFAULT_LOCAL_RESULT_PATH.write_text(json.dumps(res, indent=2))
-        print(f"\nSaved local JSON -> {DEFAULT_LOCAL_RESULT_PATH}")
+        out_local = Path(local_result_path) if local_result_path else DEFAULT_LOCAL_RESULT_PATH
+        out_local.parent.mkdir(parents=True, exist_ok=True)
+        out_local.write_text(json.dumps(res, indent=2))
+        print(f"\nSaved local JSON -> {out_local}")
         print(
             f"Total H100 wall={res['meta']['total_wall_sec']:.1f}s | est_usd=${res['meta']['est_usd']:.4f} | "
             f"GPU={res['meta']['gpu']}"

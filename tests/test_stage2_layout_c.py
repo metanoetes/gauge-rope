@@ -219,9 +219,10 @@ def test_stage2_trio_param_parity_caps_init_and_kv_cache() -> None:
     assert m_rope.count_parameters() == p_rope
     for arm_name, m in (("split_pure_so3_dekker_60_4", m_so3), ("split_abelian_twin_dekker_60_4", m_twin)):
         pc = m.count_parameters()
+        assert m.d_ff % 16 == 0, f"{arm_name} d_ff={m.d_ff} must be 16-aligned for H100 WGMMA"
         assert pc <= p_rope, f"{arm_name} exceeded RoPE params: {pc} > {p_rope}"
         gap = (p_rope - pc) / p_rope
-        assert gap < 0.0002, f"{arm_name} param gap {gap:.5%} >= 0.02%"
+        assert gap < 0.001, f"{arm_name} param gap {gap:.5%} >= 0.10%"
 
     # Check exact init + cap_slow_na_lam <= 0.002 even at extreme eta=+100
     for arm_name in ("split_pure_so3_dekker_60_4", "split_abelian_twin_dekker_60_4"):
@@ -356,3 +357,40 @@ def test_stage2_trio_param_parity_caps_init_and_kv_cache() -> None:
         assert loss is not None and torch.isfinite(loss)
         loss.backward()
         assert m_train.blocks[0].attn.o_proj.weight.grad is not None
+
+
+def test_rope_yarn_scaling_and_autopsy_native_vault_preservation() -> None:
+    """Verify StandardRoPE YaRN/True-Dynamic-YaRN scaling + autopsy wrapper preserving native vault_lambda=5e-4."""
+    from modal_autopsy_124m import graded_intervention_context
+
+    torch.manual_seed(707)
+    # 1. StandardRoPE YaRN & True-Dynamic-YaRN fwd + KV cache parity past orig_max_len=8
+    cfg_rp = StandardRoPE124MConfig(vocab_size=128, d_model=128, n_heads=2, n_layers=2, d_ff=256)
+    m_rp = StandardRoPEBPETransformer124M(cfg_rp).eval()
+    idx = torch.randint(0, 128, (2, 16))
+    with torch.no_grad():
+        raw_lg, _, _ = m_rp(idx)
+        for mode in ("yarn", "true_dynamic_yarn", "dynamic_ntk", "true_dynamic_ntk"):
+            m_rp.set_rope_scaling(mode, orig_max_len=8)
+            full_lg, _, _ = m_rp(idx)
+            assert (full_lg - raw_lg).abs().max().item() > 1e-3, f"{mode} had no effect past orig_max_len"
+            cache = m_rp.init_kv_cache(2, 16, "cpu", torch.float32)
+            p_lg = m_rp.forward_with_kv_cache(idx[:, :10], cache, return_all_logits=True)
+            d_lg = torch.cat(
+                [p_lg] + [m_rp.forward_with_kv_cache(idx[:, t : t + 1], cache) for t in range(10, 16)], dim=1
+            )
+            assert (full_lg - d_lg).abs().max().item() < 2e-4, f"RoPE {mode} KV decode drift"
+        m_rp.set_rope_scaling("none", orig_max_len=1024)
+
+    # 2. Autopsy wrapper with so3_mode='none', lam_vault=0.0 MUST preserve native vault_lambda=5e-4 bit-for-bit!
+    cfg_lc = GradedGauge124MConfig(
+        vocab_size=128, d_model=256, n_heads=4, n_vault=1, n_abelian=2, n_na_blocks=15,
+        n_layers=2, base_d_ff=512, vault_lambda=5e-4, cap_slow_na_lam=True, role3_mode="so3",
+    )
+    m_lc = GradedGaugeBPETransformer124M(cfg_lc, arm="split_pure_so3_dekker_60_4").eval()
+    with torch.no_grad():
+        base_lg, _, _ = m_lc(idx)
+        with graded_intervention_context(m_lc, so3_mode="none", lam_vault=0.0):
+            wrap_lg, _, _ = m_lc(idx)
+        assert (base_lg - wrap_lg).abs().max().item() < 1e-5, "Autopsy wrapper dropped native vault_lambda!"
+
