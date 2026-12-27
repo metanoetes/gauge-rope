@@ -1487,7 +1487,8 @@ class GradedGaugeGQAAttention128(nn.Module):
         u_raw = self.u_proj(x).view(B, T, self.n_active, self.d_gate).transpose(1, 2)  # (B, H_act, T, D_g)
         u_norm = F.normalize(u_raw.float(), dim=-1, eps=1e-6)
         gammas = self.max_gamma * torch.sigmoid(self.gamma_logit.float())
-        s_prev, last_ema = chunked_ema_prev_scan_124m(u_norm, gammas, chunk_size=128)
+        use_tc = x.is_cuda and (x.dtype == torch.bfloat16 or torch.is_autocast_enabled())
+        s_prev, last_ema = chunked_ema_prev_scan_124m(u_norm, gammas, chunk_size=128, use_bf16_tc=use_tc)
         s_norm = s_prev / torch.sqrt((s_prev * s_prev).sum(dim=-1, keepdim=True) + 1e-6)
         novelty = (1.0 - (u_norm * s_norm).sum(dim=-1)).clamp(0.0, 2.0)
 
