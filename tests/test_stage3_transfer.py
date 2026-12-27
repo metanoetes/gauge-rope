@@ -57,7 +57,7 @@ def test_stage3_bpe_token_budgets_zero_leakage_and_sanity_floors() -> None:
     for suite in VALID_STAGE3_SUITES:
         rng = np.random.default_rng(42)
         for L in (16, 64, 96, 128, 192):
-            for dk in (16, 32) if suite == "py_a5_dict" else (16,):
+            for dk in (16, 32) if suite in ("py_a5_dict", "english_a5_ledger") else (16,):
                 b = generate_stage3_batch(
                     suite=suite,
                     bundle=bundle,
@@ -93,25 +93,26 @@ def test_stage3_bpe_token_budgets_zero_leakage_and_sanity_floors() -> None:
         if suite == "py_a5_pure":
             assert floors["uniform_in_context_chance"] < 0.02
             assert floors["copy_init_acc"] < 0.08 and floors["last_move_unigram_acc"] < 0.08
-        elif suite == "py_a5_dict":
+        elif suite in ("py_a5_dict", "english_a5_ledger"):
             assert abs(floors["uniform_in_context_chance"] - 1.0 / 16.0) < 1e-3
             assert floors["copy_init_acc"] < 0.15 and floors["last_move_unigram_acc"] < 0.15
         else:
             assert abs(floors["uniform_in_context_chance"] - 0.20) < 1e-3
             assert floors["copy_init_acc"] < 0.30 and floors["last_move_unigram_acc"] < 0.30
 
-    # Verify py_a5_dict pure-lookup NOOP-only control always keeps state 0!
-    b_noop = generate_stage3_batch(
-        suite="py_a5_dict",
-        bundle=bundle,
-        batch_size=8,
-        l_min=64,
-        l_max=64,
-        rng=np.random.default_rng(7),
-        noop_only=True,
-        device="cpu",
-    )
-    assert torch.equal(b_noop.final_target, b_noop.init_target)
+    # Verify pure-lookup NOOP-only control always keeps state 0 for BOTH py_a5_dict and english_a5_ledger!
+    for s_noop in ("py_a5_dict", "english_a5_ledger"):
+        b_noop = generate_stage3_batch(
+            suite=s_noop,
+            bundle=bundle,
+            batch_size=8,
+            l_min=64,
+            l_max=64,
+            rng=np.random.default_rng(7),
+            noop_only=True,
+            device="cpu",
+        )
+        assert torch.equal(b_noop.final_target, b_noop.init_target)
 
 
 def test_stage3_mini_sft_and_i2b_knockout_end_to_end_cpu() -> None:
@@ -131,25 +132,32 @@ def test_stage3_mini_sft_and_i2b_knockout_end_to_end_cpu() -> None:
     )
     cfg_rp = StandardRoPE124MConfig(vocab_size=50304, d_model=128, n_heads=2, n_layers=2, d_ff=256)
 
+    fake_lm = np.random.default_rng(5).integers(0, 50256, size=4096, dtype=np.uint16)
     for arm, cfg, suite in (
-        ("split_pure_so3_dekker_60_4", cfg_so3, "py_a5_dict"),
-        ("split_abelian_twin_dekker_60_4", cfg_tw, "py_a5_pure"),
+        ("split_pure_so3_dekker_60_4", cfg_so3, "english_a5_ledger"),
+        ("split_abelian_twin_dekker_60_4", cfg_tw, "py_a5_dict"),
         (STANDARD_ROPE_124M_ARM, cfg_rp, "english_a5"),
     ):
         m = build_124m_model(arm, cfg)
+        ref_m = build_124m_model(arm, cfg).eval()
+        ref_m.load_state_dict(m.state_dict())
         res = run_stage3_sft_core(
             model=m,
             suite=suite,
             bundle=bundle,
-            train_fw_mm=None,
-            train_py_mm=None,
+            train_fw_mm=fake_lm,
+            train_py_mm=fake_lm,
             val_fw_mm=None,
             py_precomp=None,
             steps=2,
-            lr_max=3e-4,
+            lr_max=6e-5,
             sft_batch_size=4,
-            lm_batch_size=0,
-            lm_replay_weight=0.0,
+            lm_batch_size=2,
+            lm_replay_weight=2.0,
+            replay_mode="kl",
+            ref_model=ref_m,
+            weight_decay=0.0,
+            noop_episode_prob=0.10,
             l_train_min=4,
             l_train_max=8,
             eval_lengths=(8, 16),
@@ -162,6 +170,8 @@ def test_stage3_mini_sft_and_i2b_knockout_end_to_end_cpu() -> None:
         )
         assert "L8" in res["final_eval"] and "L16" in res["final_eval"]
         assert 0.0 <= res["final_eval"]["L16"]["final_acc"] <= 1.0
+        # KL at step 1 starts at exact 0.0, so 2-step average KL is tiny (< 1e-2)
+        assert res["training_curve"][-1]["train_lm_loss"] < 0.05
         if arm == "split_pure_so3_dekker_60_4":
             assert res["knockout_I2b"] is not None
             assert "L16" in res["knockout_I2b"]["I2b_rank1_normpres"]

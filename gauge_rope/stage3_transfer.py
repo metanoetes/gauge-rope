@@ -115,6 +115,16 @@ ENG_MOVE_STRS: Tuple[str, ...] = (
     " Wait.",          # 5: identity NOOP
 )
 
+# Concise natural-English narrative A_5 moves for `english_a5_ledger` (<= 4 tokens -> K=32 + L=192 + FineWeb distractors <= 1024!)
+ENG_LEDGER_MOVE_STRS: Tuple[str, ...] = (
+    " Rotate one.",    # 0: (0 1 2)
+    " Rotate two.",    # 1: (1 2 3)
+    " Rotate three.",  # 2: (2 3 4)
+    " Cycle left.",    # 3: (0 1 2 3 4)
+    " Cycle right.",   # 4: (4 3 2 1 0)
+    " Wait.",          # 5: identity NOOP
+)
+
 # Short natural-English distractor clauses (neutral prose; zero overlap with entity names or item words!)
 ENG_DISTRACTORS: Tuple[str, ...] = (
     " The room stays quiet.",
@@ -149,6 +159,12 @@ class Stage3TokenBundle:
     # Pre-tokenized English binding pieces: "Alice:" + val0 + ", Bob:" + val1 + ... + "."
     eng_slot_prefixes: Tuple[Tuple[int, ...], ...]
     eng_period_ids: Tuple[int, ...]
+    # Pre-tokenized English prose ledger pieces: "Code:" + " k0" + " is" + " v0" + "," ... + "."
+    eng_ledger_move_ids: Tuple[Tuple[int, ...], ...]
+    ledger_open_ids: Tuple[int, ...]
+    ledger_is_ids: Tuple[int, ...]
+    ledger_comma_ids: Tuple[int, ...]
+    ledger_close_ids: Tuple[int, ...]
 
 
 def build_stage3_token_bundle(enc: Any) -> Stage3TokenBundle:
@@ -177,6 +193,7 @@ def build_stage3_token_bundle(enc: Any) -> Stage3TokenBundle:
     py_pref = tuple(enc.encode_ordinary(PY_PREFIX_STR))
     py_moves = tuple(tuple(enc.encode_ordinary(m)) for m in PY_MOVE_STRS)
     eng_moves = tuple(tuple(enc.encode_ordinary(m)) for m in ENG_MOVE_STRS)
+    eng_ledger_moves = tuple(tuple(enc.encode_ordinary(m)) for m in ENG_LEDGER_MOVE_STRS)
     eng_dist = tuple(tuple(enc.encode_ordinary(d)) for d in ENG_DISTRACTORS)
 
     # Verify Python move concatenation matches token-by-token concatenation (zero BPE boundary merging!)
@@ -232,6 +249,31 @@ def build_stage3_token_bundle(enc: Any) -> Stage3TokenBundle:
     d_tok.extend(dict_close)
     assert enc.encode_ordinary(d_str) == d_tok, "Python dict BPE boundary merge detected!"
 
+    ledger_open = tuple(enc.encode_ordinary("Code:"))
+    ledger_is = tuple(enc.encode_ordinary(" is"))
+    ledger_comma = tuple(enc.encode_ordinary(","))
+    ledger_close = tuple(enc.encode_ordinary("."))
+    led_str = (
+        "Code:"
+        + ",".join(f" {A5_STATE_WORDS[i]} is {VALUE_POOL_WORDS[i]}" for i in range(4))
+        + "."
+        + "".join(ENG_LEDGER_MOVE_STRS)
+        + "".join(ENG_DISTRACTORS[:2])
+    )
+    led_tok = list(ledger_open)
+    for i in range(4):
+        if i > 0:
+            led_tok.extend(ledger_comma)
+        led_tok.append(state_tids[i])
+        led_tok.extend(ledger_is)
+        led_tok.append(val_tids[i])
+    led_tok.extend(ledger_close)
+    for m in eng_ledger_moves:
+        led_tok.extend(m)
+    for d in eng_dist[:2]:
+        led_tok.extend(d)
+    assert enc.encode_ordinary(led_str) == led_tok, "English ledger BPE boundary merge detected!"
+
     return Stage3TokenBundle(
         eot_id=int(enc.eot_token),
         state_target_ids=np.asarray(state_tids, dtype=np.int64),
@@ -248,6 +290,11 @@ def build_stage3_token_bundle(enc: Any) -> Stage3TokenBundle:
         dict_key_next_ids=key_next,
         eng_slot_prefixes=eng_slot_prefs,
         eng_period_ids=eng_period,
+        eng_ledger_move_ids=eng_ledger_moves,
+        ledger_open_ids=ledger_open,
+        ledger_is_ids=ledger_is,
+        ledger_comma_ids=ledger_comma,
+        ledger_close_ids=ledger_close,
     )
 
 
@@ -255,7 +302,7 @@ def build_stage3_token_bundle(enc: Any) -> Stage3TokenBundle:
 # 3. Deterministic Batch Builders (Zero Leakage, Strict T <= 1024)
 # ---------------------------------------------------------------------------
 
-VALID_STAGE3_SUITES = ("py_a5_pure", "py_a5_dict", "english_a5")
+VALID_STAGE3_SUITES = ("py_a5_pure", "py_a5_dict", "english_a5", "english_a5_ledger")
 
 
 @dataclass
@@ -305,6 +352,7 @@ def generate_stage3_batch(
     dict_k: int = 16,
     distractor_prob: float = 0.15,
     noop_only: bool = False,
+    noop_episode_prob: float = 0.0,
     max_seq_len: int = 1024,
     pad_to_len: Optional[int] = None,
     device: str = "cpu",
@@ -328,7 +376,8 @@ def generate_stage3_batch(
 
     for _ in range(batch_size):
         n_moves = int(rng.integers(l_min, l_max + 1)) if l_max > l_min else int(l_min)
-        moves, states = _sample_move_sequence(rng, n_moves=n_moves, noop_prob=noop_prob, noop_only=noop_only)
+        ep_noop_only = bool(noop_only or (noop_episode_prob > 0.0 and rng.random() < noop_episode_prob))
+        moves, states = _sample_move_sequence(rng, n_moves=n_moves, noop_prob=noop_prob, noop_only=ep_noop_only)
         final_state = int(states[-1])
 
         toks: List[int] = []
@@ -350,10 +399,8 @@ def generate_stage3_batch(
         elif suite == "py_a5_dict":
             if not (2 <= dict_k <= 60):
                 raise ValueError(f"dict_k must be in [2, 60], got {dict_k}")
-            # Guarantee final_state AND identity state 0 (for COPY_INIT / pass-only control) are selectable,
-            # with keys randomly shuffled so dict position has zero leakage.
             must_include = {final_state}
-            if noop_only:
+            if ep_noop_only:
                 must_include.add(0)
             others = [s for s in range(60) if s not in must_include]
             chosen_others = rng.choice(others, size=dict_k - len(must_include), replace=False).tolist()
@@ -362,7 +409,6 @@ def generate_stage3_batch(
             val_indices = rng.choice(len(bundle.value_target_ids), size=dict_k, replace=False)
             state_to_val_tid = {int(k): int(bundle.value_target_ids[int(vi)]) for k, vi in zip(keys, val_indices)}
 
-            # Emit "d = {k0: v0, k1: v1, ...}\n" + "s = (0, 1, 2, 3, 4)\n"
             toks.extend(bundle.dict_open_ids)
             for ki, k_state in enumerate(keys):
                 if ki > 0:
@@ -379,6 +425,51 @@ def generate_stage3_batch(
             for t in range(n_moves):
                 m_toks = bundle.py_move_ids[int(moves[t])]
                 toks.extend(m_toks)
+                tgts.extend([-100] * (len(m_toks) - 1))
+                st = int(states[t + 1])
+                tgts.append(state_to_val_tid[st] if st in state_to_val_tid else -100)
+
+            f_pos = len(toks) - 1
+            f_tgt = state_to_val_tid[final_state]
+            i_tgt = state_to_val_tid.get(0, int(bundle.value_target_ids[int(val_indices[0])]))
+            pool = np.asarray([state_to_val_tid[k] for k in keys], dtype=np.int64)
+
+        elif suite == "english_a5_ledger":
+            if not (2 <= dict_k <= 60):
+                raise ValueError(f"dict_k must be in [2, 60], got {dict_k}")
+            must_include = {final_state}
+            if ep_noop_only:
+                must_include.add(0)
+            others = [s for s in range(60) if s not in must_include]
+            chosen_others = rng.choice(others, size=dict_k - len(must_include), replace=False).tolist()
+            keys = list(must_include) + chosen_others
+            rng.shuffle(keys)
+            val_indices = rng.choice(len(bundle.value_target_ids), size=dict_k, replace=False)
+            state_to_val_tid = {int(k): int(bundle.value_target_ids[int(vi)]) for k, vi in zip(keys, val_indices)}
+
+            # Emit "Code: k0 is v0, k1 is v1, ... ."
+            toks.extend(bundle.ledger_open_ids)
+            for ki, k_state in enumerate(keys):
+                if ki > 0:
+                    toks.extend(bundle.ledger_comma_ids)
+                toks.append(int(bundle.state_target_ids[k_state]))
+                toks.extend(bundle.ledger_is_ids)
+                toks.append(state_to_val_tid[k_state])
+            toks.extend(bundle.ledger_close_ids)
+            tgts.extend([-100] * len(toks))
+
+            move_lens = [len(bundle.eng_ledger_move_ids[int(m)]) for m in moves]
+            rem_move_toks = sum(move_lens)
+
+            for t in range(n_moves):
+                if distractor_prob > 0.0 and t > 0 and rng.random() < distractor_prob:
+                    d_toks = dist_bank[int(rng.integers(0, len(dist_bank)))]
+                    if len(toks) + len(d_toks) + rem_move_toks <= max_seq_len:
+                        toks.extend(d_toks)
+                        tgts.extend([-100] * len(d_toks))
+                m_toks = bundle.eng_ledger_move_ids[int(moves[t])]
+                toks.extend(m_toks)
+                rem_move_toks -= len(m_toks)
                 tgts.extend([-100] * (len(m_toks) - 1))
                 st = int(states[t + 1])
                 tgts.append(state_to_val_tid[st] if st in state_to_val_tid else -100)
@@ -468,7 +559,7 @@ def extract_fineweb_distractor_clauses(
 ) -> List[Tuple[int, ...]]:
     """Extract clean short natural-English clauses from FineWeb-Edu that contain zero A_5 entity/item tokens."""
     forbidden_words = {
-        "alice", "bob", "carol", "dave", "eve", "shift", "cycle", "wait",
+        "alice", "bob", "carol", "dave", "eve", "shift", "cycle", "wait", "rotate", "code",
         *[w.lower() for w in A5_STATE_WORDS],
         *[w.lower() for w in VALUE_POOL_WORDS],
     }
@@ -539,7 +630,7 @@ def compute_non_learned_sanity_floors(
 
     if suite == "py_a5_pure":
         chance = 1.0 / 60.0
-    elif suite == "py_a5_dict":
+    elif suite in ("py_a5_dict", "english_a5_ledger"):
         chance = 1.0 / float(dict_k)
     else:
         chance = 1.0 / 5.0

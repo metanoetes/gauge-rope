@@ -169,6 +169,10 @@ def run_stage3_sft_core(
     sft_batch_size: int = 32,
     lm_batch_size: int = 8,
     lm_replay_weight: float = 0.25,
+    replay_mode: str = "ce",  # "ce" | "kl"
+    ref_model: Optional[torch.nn.Module] = None,
+    weight_decay: float = 0.01,
+    noop_episode_prob: float = 0.0,
     l_train_min: int = 4,
     l_train_max: int = 20,
     eval_lengths: Sequence[int] = DEFAULT_EVAL_LENGTHS,
@@ -180,7 +184,11 @@ def run_stage3_sft_core(
     fineweb_distractors: Optional[Sequence[Tuple[int, ...]]] = None,
     use_compile: bool = True,
 ) -> Dict[str, Any]:
-    """Core SFT + replay + OOD eval + I2b knockout + forgetting audit (works on CPU for unit tests & H100)."""
+    """Core SFT + replay (CE or frozen-Stage-2 KL trust region) + OOD eval + I2b knockout + forgetting audit."""
+    if replay_mode not in ("ce", "kl"):
+        raise ValueError(f"Unknown replay_mode {replay_mode!r}; expected 'ce' or 'kl'")
+    if replay_mode == "kl" and lm_replay_weight > 0.0 and ref_model is None:
+        raise ValueError("replay_mode='kl' with lm_replay_weight > 0 requires ref_model!")
     t0 = time.time()
     use_bf16 = device.startswith("cuda") and torch.cuda.is_bf16_supported()
     amp = (
@@ -208,20 +216,28 @@ def run_stage3_sft_core(
     )
     pre_py = eval_structured_code_fast(model, py_precomp, device=device) if py_precomp is not None else None
 
-    # 2. Optimizer: full-model SFT (all params trainable, wd=0.01 on 2D, 0.0 on 1D)
+    # 2. Optimizer: full-model SFT (all params trainable symmetrically across every arm)
     for p in model.parameters():
         p.requires_grad_(True)
     decay_p = [p for p in model.parameters() if p.requires_grad and p.dim() >= 2]
     nodecay_p = [p for p in model.parameters() if p.requires_grad and p.dim() < 2]
     opt = torch.optim.AdamW(
-        [{"params": decay_p, "weight_decay": 0.01}, {"params": nodecay_p, "weight_decay": 0.0}],
+        [{"params": decay_p, "weight_decay": weight_decay}, {"params": nodecay_p, "weight_decay": 0.0}],
         lr=lr_max,
         betas=(0.9, 0.95),
         fused=device.startswith("cuda"),
     )
 
     train_model = torch.compile(model) if (use_compile and device.startswith("cuda")) else model
-    rng_sft = np.random.default_rng(7000 + 37 * seed + (0 if suite == "py_a5_pure" else 101 if suite == "py_a5_dict" else 211))
+    ref_eval_model: Optional[torch.nn.Module] = None
+    if ref_model is not None:
+        ref_model.eval()
+        for p in ref_model.parameters():
+            p.requires_grad_(False)
+        ref_eval_model = torch.compile(ref_model) if (use_compile and device.startswith("cuda")) else ref_model
+    rng_sft = np.random.default_rng(
+        7000 + 37 * seed + (0 if suite == "py_a5_pure" else 101 if suite == "py_a5_dict" else 211 if suite == "english_a5" else 313)
+    )
     rng_fw = np.random.default_rng(8000 + 37 * seed)
     rng_py = np.random.default_rng(9000 + 37 * seed)
 
@@ -229,7 +245,7 @@ def run_stage3_sft_core(
     lr_min = 0.1 * lr_max
     max_fw_start = max(1, len(train_fw_mm) - 1026) if train_fw_mm is not None else 0
     max_py_start = max(1, len(train_py_mm) - 1026) if train_py_mm is not None else 0
-    pad_train_len = 256 if suite != "py_a5_pure" else 128
+    pad_train_len = 288 if suite == "english_a5_ledger" else (256 if suite != "py_a5_pure" else 128)
 
     curve: List[Dict[str, Any]] = []
     run_sft_loss = 0.0
@@ -256,6 +272,7 @@ def run_stage3_sft_core(
             noop_prob=0.12,
             dict_k=16,
             distractor_prob=0.15,
+            noop_episode_prob=noop_episode_prob,
             max_seq_len=1024,
             pad_to_len=pad_train_len,
             device=device,
@@ -289,8 +306,18 @@ def run_stage3_sft_core(
                     fs = rng_fw.integers(0, max_fw_start, size=lm_batch_size)
                     x_lm = torch.from_numpy(np.stack([train_fw_mm[s : s + 1024] for s in fs]).astype(np.int64)).to(device)
                     y_lm = torch.from_numpy(np.stack([train_fw_mm[s + 1 : s + 1025] for s in fs]).astype(np.int64)).to(device)
-                _, loss_lm, _ = train_model(x_lm, targets=y_lm)
-                assert loss_lm is not None
+                if replay_mode == "kl":
+                    assert ref_eval_model is not None
+                    with torch.no_grad():
+                        ref_lg, _, _ = ref_eval_model(x_lm)
+                    cur_lg, _, _ = train_model(x_lm)
+                    V_sz = cur_lg.size(-1)
+                    log_p_ref = F.log_softmax(ref_lg.float().reshape(-1, V_sz), dim=-1)
+                    log_p_cur = F.log_softmax(cur_lg.float().reshape(-1, V_sz), dim=-1)
+                    loss_lm = F.kl_div(log_p_cur, log_p_ref, log_target=True, reduction="batchmean")
+                else:
+                    _, loss_lm, _ = train_model(x_lm, targets=y_lm)
+                    assert loss_lm is not None
                 total_loss = loss_sft + lm_replay_weight * loss_lm
                 run_lm_loss += float(loss_lm.item())
 
@@ -349,9 +376,9 @@ def run_stage3_sft_core(
         seed_offset=0,
     )
 
-    # Extra Suite 3A-dict OOD dict size (K=32) + pure-lookup NOOP-only control (double dissociation!)
+    # Extra Suite 3A-dict / 3B-ledger OOD dict size (K=32) + pure-lookup NOOP-only control (double dissociation!)
     extra_eval: Dict[str, Any] = {}
-    if suite == "py_a5_dict":
+    if suite in ("py_a5_dict", "english_a5_ledger"):
         extra_eval["dict_K32_ood"] = evaluate_stage3_suite(
             model,
             suite=suite,
@@ -431,7 +458,7 @@ def run_stage3_sft_core(
                 seed_offset=0,
             )
             i2b_noop = None
-            if suite == "py_a5_dict":
+            if suite in ("py_a5_dict", "english_a5_ledger"):
                 i2b_noop = evaluate_stage3_suite(
                     model,
                     suite=suite,
@@ -527,8 +554,11 @@ if HAS_MODAL:
         python_mix_frac: float = 0.15,
         lm_replay_weight: float = 0.25,
         lm_batch_size: int = 8,
+        replay_mode: str = "ce",
+        weight_decay: float = 0.01,
+        noop_episode_prob: float = 0.0,
     ) -> Dict[str, Any]:
-        """Run one full Stage 3 Seed-0 transfer job on H100 (SFT + OOD eval + I2b knockout + forgetting)."""
+        """Run one full Stage 3 transfer job on H100 (SFT + CE/KL replay + OOD eval + I2b knockout + forgetting)."""
         import tiktoken
 
         torch.set_float32_matmul_precision("high")
@@ -543,11 +573,16 @@ if HAS_MODAL:
         val_py_mm = np.memmap(cache_dir / "val_python_structured_2M.bin", dtype=np.uint16, mode="r")
         indent_tables = build_bpe_indentation_tables(enc, enc.eot_token)
         py_precomp = precompute_python_stratification_masks(val_py_mm, indent_tables, seq_len=1024, max_chunks=400)
-        fw_distractors = extract_fineweb_distractor_clauses(val_fw_mm, enc, n_clauses=256) if suite == "english_a5" else None
+        fw_distractors = (
+            extract_fineweb_distractor_clauses(val_fw_mm, enc, n_clauses=256)
+            if suite in ("english_a5", "english_a5_ledger")
+            else None
+        )
 
         torch.manual_seed(seed)
         np.random.seed(seed)
 
+        ref_model: Optional[torch.nn.Module] = None
         if from_random_init:
             model = build_124m_model(arm).to(device="cuda", dtype=torch.float32)
             ckpt_label = "random_init"
@@ -556,8 +591,10 @@ if HAS_MODAL:
             ckpt_path = Path(f"/cache/gauge_checkpoints/{arm}_124m{mix_tag}_7630steps_s{seed}.pt")
             if not ckpt_path.exists():
                 raise FileNotFoundError(f"Missing Stage 2 checkpoint: {ckpt_path}")
-            # Load in fp32 master weights for clean SFT under bf16 autocast!
+            # Load both trainable and frozen reference in fp32 master weights so step-0 KL is identically 0 under bf16 autocast!
             model = load_saved_gauge_checkpoint(ckpt_path, device="cuda", dtype=torch.float32)
+            if replay_mode == "kl" and lm_replay_weight > 0.0:
+                ref_model = load_saved_gauge_checkpoint(ckpt_path, device="cuda", dtype=torch.float32)
             ckpt_label = str(ckpt_path)
 
         res = run_stage3_sft_core(
@@ -573,6 +610,10 @@ if HAS_MODAL:
             sft_batch_size=32,
             lm_batch_size=lm_batch_size,
             lm_replay_weight=lm_replay_weight if not from_random_init else 0.0,
+            replay_mode=replay_mode if not from_random_init else "ce",
+            ref_model=ref_model,
+            weight_decay=weight_decay,
+            noop_episode_prob=noop_episode_prob,
             l_train_min=4,
             l_train_max=20,
             eval_lengths=DEFAULT_EVAL_LENGTHS,
@@ -586,16 +627,18 @@ if HAS_MODAL:
         )
         res["init_source"] = ckpt_label
         res["from_random_init"] = from_random_init
+        res["replay_mode"] = replay_mode if not from_random_init else "none"
         res["lm_replay_weight"] = lm_replay_weight if not from_random_init else 0.0
         res["lm_batch_size"] = lm_batch_size if not from_random_init else 0
+        res["weight_decay"] = weight_decay
+        res["noop_episode_prob"] = noop_episode_prob
         res["seed"] = seed
         res["sanity_floors_L96"] = compute_non_learned_sanity_floors(suite, bundle, l_eval=96, n_eval=512)
         res["gpu"] = torch.cuda.get_device_name(0)
 
-        # Save result JSON to volume too
         out_dir = Path("/cache/gauge_results/stage3")
         out_dir.mkdir(parents=True, exist_ok=True)
-        tag = f"{arm}_{'rand' if from_random_init else 'pre'}_{suite}_lr{lr_max:.1e}_w{lm_replay_weight:.2f}_s{seed}"
+        tag = f"{arm}_{'rand' if from_random_init else 'pre'}_{suite}_{replay_mode}_lr{lr_max:.1e}_w{lm_replay_weight:.1f}_s{seed}"
         (out_dir / f"{tag}.json").write_text(json.dumps(res, indent=2))
         data_vol.commit()
         return res
@@ -614,6 +657,50 @@ if HAS_MODAL:
     ) -> None:
         out_dir = _REPO_DIR / "results"
         out_dir.mkdir(parents=True, exist_ok=True)
+
+        if mode == "step-b-polish":
+            # Stage 3 v1.2 Seed-0 Closure Wave: full symmetric 3-arm x 2-suite matrix under frozen-Stage-2 KL replay
+            # (w_kl=2.0, B_lm=8, lr_max=1e-4, wd=0.0, noop_ep=0.05, 3000 steps)
+            lr_b = 1e-4
+            steps_b = int(steps) if steps > 0 else 3000
+            jobs_b: List[Tuple[Any, ...]] = [
+                (arm, suite_name, lr_b, seed, steps_b, False, 0.15, 2.0, 8, "kl", 0.0, 0.05)
+                for suite_name in ("py_a5_dict", "english_a5_ledger")
+                for arm in STAGE3_ARMS
+            ]
+            print(
+                f"Launching {len(jobs_b)} parallel Stage 3 v1.2 Step-B KL-replay closure jobs ({steps_b} steps, lr={lr_b:.1e}, w_kl=2.0)...",
+                flush=True,
+            )
+            results = list(run_stage3_transfer_job.starmap(jobs_b))
+            out_p = out_dir / f"stage3_v12_step_b_polish_s{seed}.json"
+            out_p.write_text(json.dumps(results, indent=2))
+            print("\n=== Stage 3 v1.2 Step-B Closure Summary (Unrestricted 50k-Vocab Top-1) ===")
+            total_usd = 0.0
+            for r in results:
+                fe = r["final_eval"]
+                ko = r["knockout_I2b"]["I2b_rank1_normpres"] if r["knockout_I2b"] else None
+                ko_s = f" | I2b(L16/L96/L128)={ko['L16']['final_acc']:.3f}/{ko['L96']['final_acc']:.3f}/{ko['L128']['final_acc']:.3f}" if ko else ""
+                np_b = r["extra_eval"].get("pure_lookup_noop_only", {})
+                np_k = r["knockout_I2b"]["I2b_pure_lookup_noop_only"] if (r["knockout_I2b"] and r["knockout_I2b"].get("I2b_pure_lookup_noop_only")) else None
+                np_s = (
+                    f" | NOOP(16/96/128)={np_b['L16']['final_acc']:.3f}/{np_b['L96']['final_acc']:.3f}/{np_b['L128']['final_acc']:.3f}"
+                    if np_b
+                    else ""
+                )
+                if np_k:
+                    np_s += f"->I2b({np_k['L16']['final_acc']:.3f}/{np_k['L96']['final_acc']:.3f}/{np_k['L128']['final_acc']:.3f})"
+                dfw = r["forgetting_audit"]["delta_fw_nats"]
+                dpy = r["forgetting_audit"]["delta_py_nats"]
+                total_usd += r["est_usd"]
+                print(
+                    f"  {r['suite']:17s} | {r['arm']:30s} | "
+                    f"L16={fe['L16']['final_acc']:.3f} L64={fe['L64']['final_acc']:.3f} "
+                    f"L96={fe['L96']['final_acc']:.3f} L128={fe['L128']['final_acc']:.3f} L192={fe['L192']['final_acc']:.3f}"
+                    f"{ko_s}{np_s} | dFW/Py={dfw:+.4f}/{dpy:+.4f} (${r['est_usd']:.2f})"
+                )
+            print(f"Total Step-B H100 cost: ${total_usd:.2f} | Saved -> {out_p}")
+            return
 
         if mode == "lr-sweep":
             # Phase 3.1: symmetric 2-LR sweep {1e-4, 3e-4} on py_a5_pure across all 3 Stage-2 s0 checkpoints
@@ -693,4 +780,4 @@ if HAS_MODAL:
             print(f"Total Phase 3.2 H100 cost: ${total_usd:.2f} | Saved -> {out_p}")
             return
 
-        raise ValueError(f"Unknown mode {mode!r}; expected 'lr-sweep' or 'full-poc'")
+        raise ValueError(f"Unknown mode {mode!r}; expected 'lr-sweep', 'full-poc', or 'step-b-polish'")
