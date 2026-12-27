@@ -60,11 +60,15 @@ from gauge_rope.gauge_124m import (
     fast_quat_scan,
 )
 from gauge_rope.graded_124m import (
+    STANDARD_ROPE_124M_ARM,
     VALID_124M_GRADED_ARMS,
     GradedGauge124MConfig,
     GradedGaugeBPETransformer124M,
+    StandardRoPE124MConfig,
+    StandardRoPEBPETransformer124M,
     _graded_out_64_fwd_op,
     _graded_qkv_60_4_fwd_op,
+    default_cfg_for_graded_arm,
     fast_cayley_quat_scan,
 )
 from gauge_rope.layers import (
@@ -79,8 +83,8 @@ from gauge_rope.layers import (
     sequential_quat_reference,
 )
 
-ALL_VALID_124M_ARMS = VALID_124M_GRADED_ARMS + VALID_124M_GAUGE_ARMS
-Model124M = Union[GradedGaugeBPETransformer124M, GaugeBPETransformer124M]
+ALL_VALID_124M_ARMS = VALID_124M_GRADED_ARMS + VALID_124M_GAUGE_ARMS + (STANDARD_ROPE_124M_ARM,)
+Model124M = Union[GradedGaugeBPETransformer124M, GaugeBPETransformer124M, StandardRoPEBPETransformer124M]
 
 H100_RATE_PER_SEC = 4.29 / 3600.0
 
@@ -114,14 +118,14 @@ FP32_CKPT_PARAM_SUFFIXES = (
 
 
 def build_124m_model(arm: str, cfg: Optional[Any] = None) -> Model124M:
-    """Instantiate the canonical 124M model (Role-Split Graded Fiber or Uniform SO(3)/SO(4))."""
+    """Instantiate a canonical 124M model (Layout-C/Graded Fiber, Exact-Twin Abelian, Uniform SO(3)/SO(4), or Standard RoPE)."""
     if arm in VALID_124M_GRADED_ARMS:
         if isinstance(cfg, GradedGauge124MConfig):
             g_cfg = cfg
         elif isinstance(cfg, dict):
             g_cfg = GradedGauge124MConfig(**cfg)
         else:
-            g_cfg = GradedGauge124MConfig()
+            g_cfg = default_cfg_for_graded_arm(arm)
         return GradedGaugeBPETransformer124M(g_cfg, arm=arm)
     if arm in VALID_124M_GAUGE_ARMS:
         if isinstance(cfg, Gauge124MConfig):
@@ -131,77 +135,20 @@ def build_124m_model(arm: str, cfg: Optional[Any] = None) -> Model124M:
         else:
             u_cfg = Gauge124MConfig()
         return GaugeBPETransformer124M(u_cfg, arm=arm)
+    if arm == STANDARD_ROPE_124M_ARM:
+        if isinstance(cfg, StandardRoPE124MConfig):
+            r_cfg = cfg
+        elif isinstance(cfg, dict):
+            r_cfg = StandardRoPE124MConfig(**cfg)
+        else:
+            r_cfg = StandardRoPE124MConfig()
+        return StandardRoPEBPETransformer124M(r_cfg, arm=arm)
     raise ValueError(f"Unknown 124M arm {arm!r}; expected one of {ALL_VALID_124M_ARMS}")
 
 
-def _build_standard_rope_124m() -> nn.Module:
-    """Exact 123.59M Paper-1 standard_rope reference on the same H100 for zero-drift speed ratios."""
-
-    class _StdRoPEAttn(nn.Module):
-        def __init__(self, d_model: int = 768, n_heads: int = 12, rope_base: float = 10000.0) -> None:
-            super().__init__()
-            self.n_heads = n_heads
-            self.d_head = d_model // n_heads
-            self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)
-            self.o_proj = nn.Linear(d_model, d_model, bias=False)
-            inv_freq = 1.0 / (rope_base ** (torch.arange(0, self.d_head, 2, dtype=torch.float32) / self.d_head))
-            self.register_buffer("inv_freq", inv_freq, persistent=False)
-
-        def forward(self, x: torch.Tensor) -> torch.Tensor:
-            B, T, D = x.shape
-            H, Dh = self.n_heads, self.d_head
-            qkv = self.qkv(x).view(B, T, 3, H, Dh)
-            q, k, v = qkv[:, :, 0].transpose(1, 2), qkv[:, :, 1].transpose(1, 2), qkv[:, :, 2].transpose(1, 2)
-            pos = torch.arange(T, device=x.device, dtype=torch.float32).view(1, 1, T, 1)
-            ang = pos * self.inv_freq.float().view(1, 1, 1, -1)
-            cos, sin = torch.cos(ang).to(q.dtype), torch.sin(ang).to(q.dtype)
-            q0, q1 = q[..., 0::2], q[..., 1::2]
-            k0, k1 = k[..., 0::2], k[..., 1::2]
-            q = torch.stack([q0 * cos - q1 * sin, q0 * sin + q1 * cos], dim=-1).flatten(-2)
-            k = torch.stack([k0 * cos - k1 * sin, k0 * sin + k1 * cos], dim=-1).flatten(-2)
-            out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
-            return self.o_proj(out.transpose(1, 2).contiguous().view(B, T, D))
-
-    class _StdBlock(nn.Module):
-        def __init__(self, d_model: int = 768, n_heads: int = 12, d_ff: int = 3072) -> None:
-            super().__init__()
-            self.norm1 = BPERMSNorm(d_model)
-            self.attn = _StdRoPEAttn(d_model, n_heads)
-            self.norm2 = BPERMSNorm(d_model)
-            self.mlp = nn.Sequential(
-                nn.Linear(d_model, d_ff, bias=False),
-                nn.GELU(approximate="tanh"),
-                nn.Linear(d_ff, d_model, bias=False),
-            )
-
-        def forward(self, x: torch.Tensor) -> torch.Tensor:
-            x = x + self.attn(self.norm1(x))
-            return x + self.mlp(self.norm2(x))
-
-    class _StdRoPE124M(nn.Module):
-        def __init__(self) -> None:
-            super().__init__()
-            self.tok_emb = nn.Embedding(50304, 768)
-            self.blocks = nn.ModuleList([_StdBlock() for _ in range(12)])
-            self.final_norm = BPERMSNorm(768)
-            self.lm_head = nn.Linear(768, 50304, bias=False)
-            self.lm_head.weight = self.tok_emb.weight
-
-        def forward(
-            self, idx: torch.Tensor, targets: Optional[torch.Tensor] = None
-        ) -> Tuple[torch.Tensor, Optional[torch.Tensor], None]:
-            x = self.tok_emb(idx)
-            for blk in self.blocks:
-                x = blk(x)
-            logits = self.lm_head(self.final_norm(x))
-            loss = (
-                F.cross_entropy(logits.reshape(-1, logits.size(-1)), targets.reshape(-1))
-                if targets is not None
-                else None
-            )
-            return logits, loss, None
-
-    return _StdRoPE124M()
+def _build_standard_rope_124m() -> StandardRoPEBPETransformer124M:
+    """Exact 123,587,328-parameter Paper-1 standard_rope reference on the same H100."""
+    return StandardRoPEBPETransformer124M()
 
 
 def serialize_gauge_state_dict(model: Model124M) -> Dict[str, torch.Tensor]:
@@ -850,7 +797,8 @@ def run_frozen_clock_probe_and_long_kv_eval(
         {k: v.float() if v.is_floating_point() else v for k, v in unprobed_model.state_dict().items()}, strict=True
     )
     freeze_info = freeze_all_gauge_clock_and_decay_parameters(m_probe)
-    assert freeze_info["frozen_clock_gauge_params"] > 0, "Expected >0 frozen clock/gauge parameters!"
+    if unprobed_model.arm != STANDARD_ROPE_124M_ARM:
+        assert freeze_info["frozen_clock_gauge_params"] > 0, "Expected >0 frozen clock/gauge parameters!"
     clock_snap = {
         name: p.detach().clone()
         for name, p in m_probe.named_parameters()
@@ -960,7 +908,8 @@ def summarize_12layer_nonabelian_diagnostics(
     )
     with amp:
         _, _, diags = model(x, return_diagnostics=True)
-    assert diags is not None
+    if diags is None:
+        return []
     rows: List[Dict[str, float]] = []
     for li, d in enumerate(diags):
         g = d["g"].float()[:, :, 1:]  # Skip t=0 (active clock heads)
@@ -1036,8 +985,8 @@ def benchmark_cudagraph_decode(
         model.forward_with_kv_cache(prompt, cg_cache)
 
     ema_static = [e.clone() if e is not None else None for e in cg_cache["ema"]]
-    clock_static = [c.clone() for c in cg_cache["clock"]]
-    gl_static = [g.clone() for g in cg_cache["gl"]]
+    clock_static = [c.clone() if c is not None else None for c in cg_cache["clock"]]
+    gl_static = [g.clone() if g is not None else None for g in cg_cache["gl"]]
     gr_static = [g.clone() if g is not None else None for g in cg_cache["gr"]]
     static_tok = next_toks[:, 0:1].clone()
 
@@ -1121,15 +1070,29 @@ if HAS_MODAL:
         .add_local_python_source("gauge_rope")
     )
 
-    @app.function(image=image, gpu="H100", timeout=1200)
+    @app.function(image=image, gpu="H100", volumes={"/cache": data_vol}, timeout=1200)
     def run_h100_triton_smoke_and_bench(
         skip_bench: bool = False,
         bench_arms: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        """Full GPU verification: Triton scans + QKV/Out (Graded & Uniform SO3/SO4) + bf16/FP8 KV + T=16k + same-GPU RoPE bench."""
+        """Full GPU verification: Triton scans + QKV/Out (Graded, Layout-C 15-block + Vault-Dekker, Uniform SO3/SO4) + bf16/FP8 KV + volume shards + same-GPU RoPE bench."""
         torch.set_float32_matmul_precision("high")
         t0 = time.time()
         gpu_name = torch.cuda.get_device_name(0)
+        data_vol.reload()
+        cache_dir = Path("/cache/fineweb_edu_gpt2")
+        volume_shards = {
+            fname: (cache_dir / fname).stat().st_size if (cache_dir / fname).exists() else 0
+            for fname in (
+                "train_505M.bin",
+                "val_5M.bin",
+                "val_python_structured_2M.bin",
+                "train_python_85M_preflight.bin",
+                "val_single_doc_16k_n64.npy",
+                "cues_meta.json",
+            )
+        }
+        print(f"[Volume] Cached shards: {volume_shards}", flush=True)
 
         # Stage 1: Exact GPU Triton scans (canonical fused cayley_quat_scan + uniform fast_quat_scan)
         print("[Stage 1/5] Verifying Triton quaternion scans (T=128, 300, 1024 + coherent radial T=4096)...", flush=True)
@@ -1407,6 +1370,105 @@ if HAS_MODAL:
         }
         for k_e, val in out_errs["graded_rolesplit"].items():
             assert val < 2e-5, f"Triton Graded Out {k_e} mismatch: {val}"
+
+        # Stage 2c: Layout C (2 Vault Dekker + 8 Abelian + 2 100%-Pure 15-block SO(3)+1, NA_LANES=16, zero Role-3 trig)
+        torch.manual_seed(888)
+        B_c, T_c, H_c, nv_c, na_c, nb_c = 2, 137, 12, 2, 8, 15
+        hg_c = H_c - nv_c - na_c
+        qkv_c = torch.randn(B_c, T_c, H_c, 184, device="cuda", requires_grad=True)
+        gl_c = quat_cayley2(torch.randn(B_c, hg_c, nb_c, T_c, 3, device="cuda") * 0.6).detach().requires_grad_(True)
+        clk_c = torch.cumsum(torch.rand(B_c, H_c, T_c, device="cuda") * 0.8 + 0.1, dim=-1).detach().requires_grad_(True)
+        lam_c = torch.cat([torch.full((nv_c,), 5e-4, device="cuda"), torch.linspace(0.0008, 0.055, H_c - nv_c, device="cuda")]).detach().requires_grad_(True)
+        wq_c, wk_c, wv_c = (
+            torch.randn(B_c, H_c, T_c, 64, device="cuda"),
+            torch.randn(B_c, H_c, T_c, 64, device="cuda"),
+            torch.randn(B_c, H_c, T_c, 64, device="cuda"),
+        )
+        qc, kc, vc = _graded_qkv_60_4_fwd_op(qkv_c, gl_c, clk_c, lam_c, inv_fr, nv_c, na_c, nb_c, False, True)
+        (qc * wq_c + kc * wk_c + vc * wv_c).sum().backward()
+
+        qkv_c2 = qkv_c.detach().clone().requires_grad_(True)
+        gl_c2 = gl_c.detach().clone().requires_grad_(True)
+        clk_c2 = clk_c.detach().clone().requires_grad_(True)
+        lam_c2 = lam_c.detach().clone().requires_grad_(True)
+        qi_c = qkv_c2[..., :60].transpose(1, 2)
+        ki_c = qkv_c2[..., 60:120].transpose(1, 2)
+        vi_c = qkv_c2[..., 120:184].transpose(1, 2)
+        qcs, kcs, vcs = [], [], []
+        for h in range(H_c):
+            zf = lam_c2[h] * clk_c2[:, h] * Z_SCALE_64
+            s_t = torch.full_like(zf, S_BF16_64)
+            z0 = torch.zeros_like(zf)
+            qdec = torch.stack([-zf, s_t, z0, s_t], dim=-1)
+            kdec = torch.stack([s_t, zf, s_t, z0], dim=-1)
+            if h < nv_c:
+                qcs.append(torch.cat([qi_c[:, h] * Q_SCALE_60_TO_64, qdec], dim=-1))
+                kcs.append(torch.cat([ki_c[:, h], kdec], dim=-1))
+                vcs.append(vi_c[:, h])
+            elif h < nv_c + na_c:
+                phi = clk_c2[:, h].unsqueeze(-1) * inv_fr.view(1, 1, 32)
+                cp, sp = torch.cos(phi), torch.sin(phi)
+                qcs.append(torch.cat([apply_rotary(qi_c[:, h], cp[..., :30], sp[..., :30]) * Q_SCALE_60_TO_64, qdec], dim=-1))
+                kcs.append(torch.cat([apply_rotary(ki_c[:, h], cp[..., :30], sp[..., :30]), kdec], dim=-1))
+                vcs.append(apply_rotary(vi_c[:, h], cp, -sp))
+            else:
+                hi = h - nv_c - na_c
+                gl_inv_h = quat_conj(gl_c2[:, hi].permute(0, 2, 1, 3))
+                q_na = (quat_act_so3(gl_inv_h, qi_c[:, h].reshape(B_c, T_c, nb_c, 4)) * Q_SCALE_60_TO_64).reshape(B_c, T_c, 60)
+                k_na = quat_act_so3(gl_inv_h, ki_c[:, h].reshape(B_c, T_c, nb_c, 4)).reshape(B_c, T_c, 60)
+                v_na = quat_act_so3(gl_inv_h, vi_c[:, h, :, :60].reshape(B_c, T_c, nb_c, 4)).reshape(B_c, T_c, 60)
+                qcs.append(torch.cat([q_na, qdec], dim=-1))
+                kcs.append(torch.cat([k_na, kdec], dim=-1))
+                vcs.append(torch.cat([v_na, vi_c[:, h, :, 60:64]], dim=-1))
+        qc_ref, kc_ref, vc_ref = torch.stack(qcs, dim=1), torch.stack(kcs, dim=1), torch.stack(vcs, dim=1)
+        (qc_ref * wq_c + kc_ref * wk_c + vc_ref * wv_c).sum().backward()
+
+        qkv_errs["layout_c_pure_so3_15b"] = {
+            "fwd_q_rel": _rel_err(qc, qc_ref),
+            "fwd_k_rel": _rel_err(kc, kc_ref),
+            "fwd_v_rel": _rel_err(vc, vc_ref),
+            "bwd_qkv_rel": _rel_err(qkv_c.grad, qkv_c2.grad),
+            "bwd_gl_rel": _rel_err(gl_c.grad, gl_c2.grad),
+            "bwd_c_rel": _rel_err(clk_c.grad, clk_c2.grad),
+            "bwd_lam_rel": _rel_err(lam_c.grad, lam_c2.grad),
+        }
+        for k_e, val in qkv_errs["layout_c_pure_so3_15b"].items():
+            assert val < 1e-5, f"Triton Layout-C QKV {k_e} mismatch: {val}"
+
+        xc_o = torch.randn(B_c, H_c, T_c, 64, device="cuda", requires_grad=True)
+        glc_o = quat_cayley2(torch.randn(B_c, hg_c, nb_c, T_c, 3, device="cuda") * 0.6).detach().requires_grad_(True)
+        clkc_o = torch.cumsum(torch.rand(B_c, H_c, T_c, device="cuda") * 0.8 + 0.1, dim=-1).detach().requires_grad_(True)
+        wyc = torch.randn(B_c, T_c, H_c * 64, device="cuda")
+        yc_op = _graded_out_64_fwd_op(xc_o, glc_o, clkc_o, inv_fr, nv_c, na_c, nb_c)
+        (yc_op * wyc).sum().backward()
+
+        xc_o2 = xc_o.detach().clone().requires_grad_(True)
+        glc_o2 = glc_o.detach().clone().requires_grad_(True)
+        clkc_o2 = clkc_o.detach().clone().requires_grad_(True)
+        ycs_ref = []
+        for h in range(H_c):
+            if h < nv_c:
+                ycs_ref.append(xc_o2[:, h])
+            elif h < nv_c + na_c:
+                phi = clkc_o2[:, h].unsqueeze(-1) * inv_fr.view(1, 1, 32)
+                cp, sp = torch.cos(phi), torch.sin(phi)
+                ycs_ref.append(apply_rotary(xc_o2[:, h], cp, sp))
+            else:
+                hi = h - nv_c - na_c
+                gl_h = glc_o2[:, hi].permute(0, 2, 1, 3)
+                y_na = quat_act_so3(gl_h, xc_o2[:, h, :, :60].reshape(B_c, T_c, nb_c, 4)).reshape(B_c, T_c, 60)
+                ycs_ref.append(torch.cat([y_na, xc_o2[:, h, :, 60:64]], dim=-1))
+        yc_ref = torch.stack(ycs_ref, dim=2).reshape(B_c, T_c, H_c * 64)
+        (yc_ref * wyc).sum().backward()
+
+        out_errs["layout_c_pure_so3_15b"] = {
+            "fwd_y_rel": _rel_err(yc_op, yc_ref),
+            "bwd_x_rel": _rel_err(xc_o.grad, xc_o2.grad),
+            "bwd_gl_rel": _rel_err(glc_o.grad, glc_o2.grad),
+            "bwd_c_rel": _rel_err(clkc_o.grad, clkc_o2.grad),
+        }
+        for k_e, val in out_errs["layout_c_pure_so3_15b"].items():
+            assert val < 1e-5, f"Triton Layout-C Out {k_e} mismatch: {val}"
         print(f"  -> Stage 2 PASS: qkv={qkv_errs}, out={out_errs}", flush=True)
 
         # Stage 3: End-to-end bf16 split + fp32 checkpoint roundtrip + T=16384 finite + bf16 KV + FP8 KV audit
@@ -1558,6 +1620,79 @@ if HAS_MODAL:
         bf16_checks["fp8_kv_audit"] = fp8_audit
         del m_gr
         torch.cuda.empty_cache()
+
+        # 3c. Stage-2 Layout C (`split_pure_so3_dekker_60_4`) + Exact-Twin (`split_abelian_twin_dekker_60_4`) roundtrip, T=16k, bf16 KV, FP8 KV
+        for lc_arm in ("split_pure_so3_dekker_60_4", "split_abelian_twin_dekker_60_4"):
+            m_lc_fp32 = build_124m_model(lc_arm).to("cuda")
+            orig_lc = {
+                "inv_freq": m_lc_fp32.blocks[0].attn.inv_freq.detach().clone(),
+                "gamma_logit": m_lc_fp32.blocks[0].attn.gamma_logit.detach().clone(),
+                "alpha": m_lc_fp32.blocks[0].attn.alpha.detach().clone(),
+                "eps_ab_logit": m_lc_fp32.blocks[0].attn.eps_ab_logit.detach().clone(),
+                "eps_na_logit": m_lc_fp32.blocks[0].attn.eps_na_logit.detach().clone(),
+                "spiral_eta": m_lc_fp32.blocks[0].attn.spiral_eta.detach().clone(),
+            }
+            tmp_lc = Path(f"/tmp/test_{lc_arm}_ckpt.pt")
+            torch.save({"arm": m_lc_fp32.arm, "cfg": m_lc_fp32.cfg.__dict__, "state_dict": serialize_gauge_state_dict(m_lc_fp32)}, tmp_lc)
+            m_lc = load_saved_gauge_checkpoint(tmp_lc, device="cuda", dtype=torch.bfloat16)
+            tmp_lc.unlink(missing_ok=True)
+            for pname, orig_t in orig_lc.items():
+                got_t = getattr(m_lc.blocks[0].attn, pname)
+                assert got_t.dtype == torch.float32 and float((got_t - orig_t).abs().max().item()) == 0.0
+            del m_lc_fp32
+
+            with torch.no_grad(), torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+                lg16k_lc, _, _ = m_lc(torch.randint(0, 50304, (1, 16384), device="cuda"), last_only=True)
+                assert torch.isfinite(lg16k_lc).all(), f"{lc_arm} non-finite at T=16384!"
+            kv_lc = check_bf16_kv_agreement(m_lc, dummy_val, device="cuda")
+            bf16_checks[f"{lc_arm}_ckpt_T16k_ok"] = True
+            bf16_checks[f"{lc_arm}_bf16_kv_check"] = kv_lc
+            assert kv_lc["bf16_top1_token_agreement"] >= 0.985, f"{lc_arm} bf16 KV agreement < 0.985: {kv_lc}"
+
+            if lc_arm == "split_pure_so3_dekker_60_4":
+                lc_fp8: Dict[str, Any] = {}
+                with torch.no_grad():
+                    attn0 = m_lc.blocks[0].attn
+                    for T_kv in (1024, 4096, 16384):
+                        x_kv = m_lc.blocks[0].norm1(m_lc.tok_emb(torch.randint(0, 50304, (1, T_kv), device="cuda")))
+                        qkv_bf = attn0.qkv_compact(x_kv).view(1, T_kv, 12, 184)
+                        g_clk, g_na, _ = attn0._compute_clocks(x_kv)
+                        clk_kv = torch.cumsum(g_clk, dim=-1)
+                        gl_kv = fast_cayley_quat_scan(attn0._compute_omega_na(x_kv, g_na))
+                        q32, k32, v32 = _graded_qkv_60_4_fwd_op(
+                            qkv_bf.float(), gl_kv, clk_kv, attn0.get_lambdas_full(), attn0.inv_freq, 2, 8, 15, False, True
+                        )
+                        q16, k16, v16 = _graded_qkv_60_4_fwd_op(
+                            qkv_bf, gl_kv, clk_kv, attn0.get_lambdas_full(), attn0.inv_freq, 2, 8, 15, True, True
+                        )
+                        qi = torch.arange(T_kv - 64, T_kv, device="cuda").view(64, 1)
+                        ki = torch.arange(0, T_kv, device="cuda").view(1, T_kv)
+                        cmask = ki <= qi
+                        q32_q, q16_q = q32[:, :, -64:, :], q16[:, :, -64:, :].float()
+                        o_ref = F.scaled_dot_product_attention(q32_q, k32, v32, attn_mask=cmask)
+                        v_fp8_raw = v32.clamp(-448.0, 448.0).to(torch.float8_e4m3fn).float()
+                        k_fp8_hyb = k16.float().clone()
+                        k_fp8_hyb[..., :60] = k32[..., :60].clamp(-448.0, 448.0).to(torch.float8_e4m3fn).float()
+                        o_fp8_hyb = F.scaled_dot_product_attention(q16_q, k_fp8_hyb, v_fp8_raw, attn_mask=cmask)
+                        cos_all = round(F.cosine_similarity(o_ref, o_fp8_hyb, dim=-1).mean().item(), 6)
+                        cos_v = round(F.cosine_similarity(o_ref[:, :2], o_fp8_hyb[:, :2], dim=-1).mean().item(), 6)
+                        cos_ab = round(F.cosine_similarity(o_ref[:, 2:10], o_fp8_hyb[:, 2:10], dim=-1).mean().item(), 6)
+                        cos_so3 = round(F.cosine_similarity(o_ref[:, 10:, :, :60], o_fp8_hyb[:, 10:, :, :60], dim=-1).mean().item(), 6)
+                        lc_fp8[f"T{T_kv}"] = {
+                            "max_abs_vault_dekker_z": round(float(k32[:, :2, :, 61].abs().max().item()), 2),
+                            "max_abs_active_dekker_z": round(float(k32[:, 2:, :, 61].abs().max().item()), 2),
+                            "fp8_content_bf16_dekker_cos": {
+                                "vault_dekker": cos_v,
+                                "abelian_so2": cos_ab,
+                                "pure_so3_heads": cos_so3,
+                                "all_heads": cos_all,
+                            },
+                        }
+                        assert cos_all >= 0.999 and cos_so3 >= 0.999, f"Layout-C T={T_kv} hybrid FP8 KV < 0.999: {lc_fp8[f'T{T_kv}']}"
+                bf16_checks["layout_c_fp8_kv_audit"] = lc_fp8
+            del m_lc
+            torch.cuda.empty_cache()
+
         print(f"  -> Stage 3 PASS: {bf16_checks}", flush=True)
 
         # Stage 4 & 5: Same-GPU standard_rope reference + compiled 124M train tok/s + CUDAGraph T=1 decode
@@ -1619,6 +1754,7 @@ if HAS_MODAL:
         print(f"[Stage 5/5] Complete in {elapsed:.1f}s (~${elapsed * H100_RATE_PER_SEC:.4f})", flush=True)
         return {
             "gpu": gpu_name,
+            "volume_shards": volume_shards,
             "scan_errs": scan_errs,
             "qkv_errs": qkv_errs,
             "out_errs": out_errs,
@@ -1895,6 +2031,7 @@ if HAS_MODAL:
         arms: str = "split_graded_so2_so3_dekker_60_4",
         bench_arms: str = "",
         seed: int = 0,
+        seeds: str = "",
         steps: int = 7630,
         python_mix_frac: float = 0.0,
         force_retrain: bool = False,
@@ -1926,28 +2063,32 @@ if HAS_MODAL:
                     raise ValueError(f"Unknown arm {a!r}; expected subset of {ALL_VALID_124M_ARMS}")
             if not (0.0 <= python_mix_frac <= 0.5):
                 raise ValueError(f"python_mix_frac must be in [0.0, 0.5], got {python_mix_frac}")
+            seed_list = [int(s.strip()) for s in seeds.split(",") if s.strip()] if seeds else [int(seed)]
             mix_tag = f"_py{int(round(python_mix_frac * 100))}" if python_mix_frac > 0.0 else ""
+            call_args = [(a, s, steps, force_retrain, python_mix_frac) for s in seed_list for a in arm_list]
             print(
-                f"Launching {len(arm_list)} parallel 124M H100 runs ({steps} steps, s{seed}, py_mix={python_mix_frac}): {arm_list}",
+                f"Launching {len(call_args)} parallel 124M H100 runs ({steps} steps, seeds={seed_list}, py_mix={python_mix_frac}): {arm_list}",
                 flush=True,
             )
-            call_args = [(a, seed, steps, force_retrain, python_mix_frac) for a in arm_list]
             results = list(train_and_audit_gauge_124m_arm.starmap(call_args))
             for r in results:
-                arm_path = out_dir / f"{r['arm']}_124m{mix_tag}_s{seed}.json"
+                arm_path = out_dir / f"{r['arm']}_124m{mix_tag}_s{r['seed']}.json"
                 arm_path.write_text(json.dumps(r, indent=2))
-            out_path = out_dir / f"gauge_124m_pilot{mix_tag}_s{seed}.json"
+            seed_tag = f"s{seed_list[0]}" if len(seed_list) == 1 else f"s{'_'.join(str(s) for s in seed_list)}"
+            out_path = out_dir / f"gauge_124m_pilot{mix_tag}_{seed_tag}.json"
             out_path.write_text(json.dumps(results, indent=2))
-            print("\n=== 124M Quaternionic Gauge Pilot Summary ===")
+            print("\n=== 124M Quaternionic Gauge Summary ===")
             for r in results:
-                d16 = r["doc16k_n64_vault_mscale"]["quarter_means_nats"][3] if r["doc16k_n64_vault_mscale"] else float("nan")
-                fk = r["frozen_clock_kv_vault_mscale"]
-                jk_mean = float(np.mean([x["jk_to_i_ratio"] for x in r["layer_nonabelian_diagnostics"]]))
+                d16_raw = r["doc16k_n64_raw"]["quarter_means_nats"][3] if r["doc16k_n64_raw"] else float("nan")
+                d16_vm = r["doc16k_n64_vault_mscale"]["quarter_means_nats"][3] if r["doc16k_n64_vault_mscale"] else float("nan")
+                fk_raw = r["frozen_clock_kv_raw"]
+                diags = r["layer_nonabelian_diagnostics"]
+                jk_mean = float(np.mean([x["jk_to_i_ratio"] for x in diags])) if diags else 0.0
                 print(
-                    f"  {r['arm']:32s} | FW1.31M={r['fineweb_1_31M']['val_loss_nats']:.4f} | FW5M={r['fineweb_full_5M']['nll_nats']:.4f} | "
+                    f"  {r['arm']:32s} s{r['seed']} | FW1.31M={r['fineweb_1_31M']['val_loss_nats']:.4f} | FW5M={r['fineweb_full_5M']['nll_nats']:.4f} | "
                     f"WT103={r['wikitext103']['ppl']:.2f} | LAMBADA={r['lambada']['lambada_ppl']:.1f} ({r['lambada']['lambada_acc']*100:.2f}%) | "
                     f"PyPPL={r['python_code']['code_all_ppl']:.2f} (ind12={r['python_code']['code_first_tok_indent12_nll']:.3f}) | "
-                    f"16kQ4={d16:.4f} | KV16kP={fk['T16384_prose_overwritten_acc']:.2f}/{fk['T16384_prose_untouched_acc']:.2f} | "
+                    f"16kQ4={d16_raw:.4f}(vm={d16_vm:.4f}) | KV16kRaw={fk_raw['T16384_prose_overwritten_acc']:.2f}/{fk_raw['T16384_prose_untouched_acc']:.2f} | "
                     f"jk/i={jk_mean:.3f} | T1k={r['throughput']['tok_per_sec_T1024']:,.0f} tok/s (${r['est_usd']:.2f})"
                 )
             print(f"Saved -> {out_path}")

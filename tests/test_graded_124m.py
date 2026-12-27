@@ -285,9 +285,9 @@ def test_kv_cache_prefill_chunked_and_decode_parity() -> None:
                     bad_raised = True
                 assert bad_raised, f"Expected ValueError for orig_max_len={bad_len!r}"
 
-    # Direct custom-op validation: n_na_blocks outside [1, 8] must raise ValueError
+    # Direct custom-op validation: n_na_blocks outside [1, 15] must raise ValueError
     inv_f = 1.0 / (10000.0 ** (torch.arange(0, 64, 2, dtype=torch.float32) / 64.0))
-    for bad_nb in (0, 9):
+    for bad_nb in (0, 16):
         bad_qkv_raised = False
         try:
             _graded_qkv_60_4_fwd_op(
@@ -419,7 +419,7 @@ def test_modal_harness_integration_ckpt_freeze_probe_and_diagnostics() -> None:
     torch.manual_seed(2026)
     cfg_sm = GradedGauge124MConfig(vocab_size=256, d_model=256, n_heads=4, n_vault=1, n_abelian=2, n_na_blocks=5, n_layers=3, base_d_ff=512)
 
-    # 1. Factory covers all 6 canonical 124M arms
+    # 1. Factory covers all canonical 124M arms
     for arm in ALL_VALID_124M_ARMS:
         with torch.device("meta"):
             m_meta = build_124m_model(arm)

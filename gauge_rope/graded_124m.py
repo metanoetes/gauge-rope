@@ -425,13 +425,13 @@ def fast_cayley_quat_scan(omega_bhb4t3: torch.Tensor) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 # 2. Single-Pass Role-Split Graded QKV (`60+4` Dekker) & Output (`64`) Ops
 # ---------------------------------------------------------------------------
-# Head roles for `H = N_VAULT + N_ABELIAN + N_GRADED` (default `3 + 5 + 4 = 12`, `d_head = 64`):
-#   - `0 .. N_VAULT-1`:               Pure NoPE Vault (`Phi = 0`, `lambda = 0`, zero scans)
+# Head roles for `H = N_VAULT + N_ABELIAN + N_GRADED` (`d_head = 64`):
+#   - `0 .. N_VAULT-1`:               Vault (`Phi = 0`, optional linear Dekker `60+4` when `VAULT_DEKKER=True`, zero trig/quats)
 #   - `N_VAULT .. N_VAULT+N_AB-1`:    Pure Paper-1 Abelian `SO(2)` (pairs 0..29 QK, 0..31 V) + Dekker 60+4
-#   - `N_VAULT+N_AB .. H-1`:          Graded Fiber:
-#       * pairs 0..19 (ch 0..39) QK/V + pairs 30..31 (ch 60..63) V/Out: pure Paper-1 `SO(2)`
-#       * 5 4D blocks 10..14 (ch 40..59) QK/V/Out: pure zero-base `SO(3)+1` (`GL` of shape `(B, H_na, 5, T, 4)`)
-#       * pairs 30..31 (ch 60..63) QK: `60+4` Dekker double-bf16 helical damping
+#   - `N_VAULT+N_AB .. H-1`:          Graded Fiber (`1 <= N_NA_BLOCKS <= 15`, `AB_PAIRS = 30 - 2 * N_NA_BLOCKS`):
+#       * If `AB_PAIRS > 0`: pairs `0..AB_PAIRS-1` QK/V + pairs `30..31` V/Out use `SO(2)`; blocks use `SO(3)+1`
+#       * If `AB_PAIRS == 0` (`N_NA_BLOCKS == 15`, 100% head-pure): ZERO Role-3 `SO(2)` trig; all `ch 0..59` are
+#         `15 x SO(3)+1`, `ch 60..63` QK are `60+4` Dekker, `ch 60..63` V/Out are raw pass-through copy.
 
 
 if HAS_TRITON:
@@ -451,10 +451,12 @@ if HAS_TRITON:
         N_VAULT: tl.constexpr,
         N_ABELIAN: tl.constexpr,
         N_NA_BLOCKS: tl.constexpr,
+        NA_LANES: tl.constexpr,
         scale_q,
         s_bf16,
         z_scale,
         SPLIT_BF16: tl.constexpr,
+        VAULT_DEKKER: tl.constexpr,
         BLOCK_T: tl.constexpr,
     ):
         """CTA-uniform role-split forward QKV + 60+4 Dekker assembly (`d_head = 64`)."""
@@ -475,7 +477,7 @@ if HAS_TRITON:
         qk_off = 2 * offs_p[None, :]
         is_content_qk = offs_p[None, :] < 30
 
-        # --- Role 1: Pure NoPE Vault (h < N_VAULT) -> zero trig, zero quats, zero decay ---
+        # --- Role 1: Vault (h < N_VAULT) -> zero trig, zero quats; optional linear Dekker 60+4 ---
         if h < N_VAULT:
             q0 = tl.load(QKV_ptr + in_row + qk_off, mask=mask & is_content_qk, other=0.0).to(tl.float32)
             q1 = tl.load(QKV_ptr + in_row + qk_off + 1, mask=mask & is_content_qk, other=0.0).to(tl.float32)
@@ -484,10 +486,28 @@ if HAS_TRITON:
             v0 = tl.load(QKV_ptr + in_row + 120 + qk_off, mask=mask, other=0.0).to(tl.float32)
             v1 = tl.load(QKV_ptr + in_row + 120 + qk_off + 1, mask=mask, other=0.0).to(tl.float32)
 
-            tl.store(Q_ptr + out_row + qk_off, tl.where(is_content_qk, q0 * scale_q, 0.0), mask=mask)
-            tl.store(Q_ptr + out_row + qk_off + 1, tl.where(is_content_qk, q1 * scale_q, 0.0), mask=mask)
-            tl.store(K_ptr + out_row + qk_off, tl.where(is_content_qk, k0, 0.0), mask=mask)
-            tl.store(K_ptr + out_row + qk_off + 1, tl.where(is_content_qk, k1, 0.0), mask=mask)
+            if VAULT_DEKKER:
+                c_off = (b * H + h) * T + offs_t64
+                c = tl.load(C_ptr + c_off, mask=mask_t, other=0.0).to(tl.float32)
+                lam = tl.load(LAM_ptr + h).to(tl.float32)
+                z_full = (lam * c) * z_scale
+                if SPLIT_BF16:
+                    z_hi = z_full.to(tl.bfloat16).to(tl.float32)
+                    z_lo = (z_full - z_hi).to(tl.bfloat16).to(tl.float32)
+                else:
+                    z_hi = z_full
+                    z_lo = tl.zeros_like(z_full)
+                is_hi_pair = offs_p[None, :] == 30
+                z_pair = tl.where(is_hi_pair, z_hi[:, None], z_lo[:, None])
+                tl.store(Q_ptr + out_row + qk_off, tl.where(is_content_qk, q0 * scale_q, -z_pair), mask=mask)
+                tl.store(Q_ptr + out_row + qk_off + 1, tl.where(is_content_qk, q1 * scale_q, s_bf16), mask=mask)
+                tl.store(K_ptr + out_row + qk_off, tl.where(is_content_qk, k0, s_bf16), mask=mask)
+                tl.store(K_ptr + out_row + qk_off + 1, tl.where(is_content_qk, k1, z_pair), mask=mask)
+            else:
+                tl.store(Q_ptr + out_row + qk_off, tl.where(is_content_qk, q0 * scale_q, 0.0), mask=mask)
+                tl.store(Q_ptr + out_row + qk_off + 1, tl.where(is_content_qk, q1 * scale_q, 0.0), mask=mask)
+                tl.store(K_ptr + out_row + qk_off, tl.where(is_content_qk, k0, 0.0), mask=mask)
+                tl.store(K_ptr + out_row + qk_off + 1, tl.where(is_content_qk, k1, 0.0), mask=mask)
             tl.store(V_ptr + out_row + qk_off, v0, mask=mask)
             tl.store(V_ptr + out_row + qk_off + 1, v1, mask=mask)
         else:
@@ -505,13 +525,13 @@ if HAS_TRITON:
             is_hi_pair = offs_p[None, :] == 30
             z_pair = tl.where(is_hi_pair, z_hi[:, None], z_lo[:, None])
 
-            freq = tl.load(F_ptr + offs_p).to(tl.float32)
-            phi = c[:, None] * freq[None, :]
-            cos_p = tl.cos(phi)
-            sin_p = tl.sin(phi)
-
             # --- Role 2: Pure Paper-1 Abelian SO(2) + 60+4 Dekker ---
             if h < (N_VAULT + N_ABELIAN):
+                freq = tl.load(F_ptr + offs_p).to(tl.float32)
+                phi = c[:, None] * freq[None, :]
+                cos_p = tl.cos(phi)
+                sin_p = tl.sin(phi)
+
                 q0 = tl.load(QKV_ptr + in_row + qk_off, mask=mask & is_content_qk, other=0.0).to(tl.float32)
                 q1 = tl.load(QKV_ptr + in_row + qk_off + 1, mask=mask & is_content_qk, other=0.0).to(tl.float32)
                 k0 = tl.load(QKV_ptr + in_row + 60 + qk_off, mask=mask & is_content_qk, other=0.0).to(tl.float32)
@@ -533,41 +553,59 @@ if HAS_TRITON:
                 tl.store(V_ptr + out_row + qk_off, vy0, mask=mask)
                 tl.store(V_ptr + out_row + qk_off + 1, vy1, mask=mask)
             else:
-                # --- Role 3: Non-Abelian Graded Fiber (20 pairs SO(2) + 5 blocks SO(3)+1 + Dekker 60+4) ---
-                AB_PAIRS = 30 - 2 * N_NA_BLOCKS  # 20 pairs (ch 0..39)
-                NA_START_CH = 2 * AB_PAIRS       # ch 40
-                is_ab_qk = offs_p[None, :] < AB_PAIRS
+                # --- Role 3: Non-Abelian Graded Fiber (or 100% Pure SO(3)+1 when AB_PAIRS == 0) ---
+                AB_PAIRS: tl.constexpr = 30 - 2 * N_NA_BLOCKS
+                NA_START_CH: tl.constexpr = 2 * AB_PAIRS
                 is_dekker = offs_p[None, :] >= 30
-                is_ab_v = is_ab_qk | is_dekker
-                mask_ab_qk_store = mask & (is_ab_qk | is_dekker)
-                mask_ab_v_store = mask & is_ab_v
 
-                # Pass A: Abelian SO(2) pairs (0..19) + Dekker (30..31) for Q/K; pairs (0..19, 30..31) for V
-                q0 = tl.load(QKV_ptr + in_row + qk_off, mask=mask & is_ab_qk, other=0.0).to(tl.float32)
-                q1 = tl.load(QKV_ptr + in_row + qk_off + 1, mask=mask & is_ab_qk, other=0.0).to(tl.float32)
-                k0 = tl.load(QKV_ptr + in_row + 60 + qk_off, mask=mask & is_ab_qk, other=0.0).to(tl.float32)
-                k1 = tl.load(QKV_ptr + in_row + 60 + qk_off + 1, mask=mask & is_ab_qk, other=0.0).to(tl.float32)
-                v0 = tl.load(QKV_ptr + in_row + 120 + qk_off, mask=mask_ab_v_store, other=0.0).to(tl.float32)
-                v1 = tl.load(QKV_ptr + in_row + 120 + qk_off + 1, mask=mask_ab_v_store, other=0.0).to(tl.float32)
+                if AB_PAIRS > 0:
+                    freq = tl.load(F_ptr + offs_p).to(tl.float32)
+                    phi = c[:, None] * freq[None, :]
+                    cos_p = tl.cos(phi)
+                    sin_p = tl.sin(phi)
 
-                qc0 = (q0 * cos_p - q1 * sin_p) * scale_q
-                qc1 = (q0 * sin_p + q1 * cos_p) * scale_q
-                kc0 = k0 * cos_p - k1 * sin_p
-                kc1 = k0 * sin_p + k1 * cos_p
-                vy0 = v0 * cos_p + v1 * sin_p
-                vy1 = -v0 * sin_p + v1 * cos_p
+                    is_ab_qk = offs_p[None, :] < AB_PAIRS
+                    is_ab_v = is_ab_qk | is_dekker
+                    mask_ab_qk_store = mask & (is_ab_qk | is_dekker)
+                    mask_ab_v_store = mask & is_ab_v
 
-                tl.store(Q_ptr + out_row + qk_off, tl.where(is_ab_qk, qc0, -z_pair), mask=mask_ab_qk_store)
-                tl.store(Q_ptr + out_row + qk_off + 1, tl.where(is_ab_qk, qc1, s_bf16), mask=mask_ab_qk_store)
-                tl.store(K_ptr + out_row + qk_off, tl.where(is_ab_qk, kc0, s_bf16), mask=mask_ab_qk_store)
-                tl.store(K_ptr + out_row + qk_off + 1, tl.where(is_ab_qk, kc1, z_pair), mask=mask_ab_qk_store)
-                tl.store(V_ptr + out_row + qk_off, vy0, mask=mask_ab_v_store)
-                tl.store(V_ptr + out_row + qk_off + 1, vy1, mask=mask_ab_v_store)
+                    q0 = tl.load(QKV_ptr + in_row + qk_off, mask=mask & is_ab_qk, other=0.0).to(tl.float32)
+                    q1 = tl.load(QKV_ptr + in_row + qk_off + 1, mask=mask & is_ab_qk, other=0.0).to(tl.float32)
+                    k0 = tl.load(QKV_ptr + in_row + 60 + qk_off, mask=mask & is_ab_qk, other=0.0).to(tl.float32)
+                    k1 = tl.load(QKV_ptr + in_row + 60 + qk_off + 1, mask=mask & is_ab_qk, other=0.0).to(tl.float32)
+                    v0 = tl.load(QKV_ptr + in_row + 120 + qk_off, mask=mask_ab_v_store, other=0.0).to(tl.float32)
+                    v1 = tl.load(QKV_ptr + in_row + 120 + qk_off + 1, mask=mask_ab_v_store, other=0.0).to(tl.float32)
 
-                # Pass B: 5 Non-Abelian SO(3)+1 blocks (ch 40..59)
+                    qc0 = (q0 * cos_p - q1 * sin_p) * scale_q
+                    qc1 = (q0 * sin_p + q1 * cos_p) * scale_q
+                    kc0 = k0 * cos_p - k1 * sin_p
+                    kc1 = k0 * sin_p + k1 * cos_p
+                    vy0 = v0 * cos_p + v1 * sin_p
+                    vy1 = -v0 * sin_p + v1 * cos_p
+
+                    tl.store(Q_ptr + out_row + qk_off, tl.where(is_ab_qk, qc0, -z_pair), mask=mask_ab_qk_store)
+                    tl.store(Q_ptr + out_row + qk_off + 1, tl.where(is_ab_qk, qc1, s_bf16), mask=mask_ab_qk_store)
+                    tl.store(K_ptr + out_row + qk_off, tl.where(is_ab_qk, kc0, s_bf16), mask=mask_ab_qk_store)
+                    tl.store(K_ptr + out_row + qk_off + 1, tl.where(is_ab_qk, kc1, z_pair), mask=mask_ab_qk_store)
+                    tl.store(V_ptr + out_row + qk_off, vy0, mask=mask_ab_v_store)
+                    tl.store(V_ptr + out_row + qk_off + 1, vy1, mask=mask_ab_v_store)
+                else:
+                    # 100% Head-Pure SO(3)+1: zero SO(2) trig; Dekker Q/K on ch 60..63, raw copy V on ch 60..63
+                    mask_dek = mask & is_dekker
+                    s_tile = tl.full([BLOCK_T, 32], s_bf16, dtype=tl.float32)
+                    tl.store(Q_ptr + out_row + qk_off, -z_pair, mask=mask_dek)
+                    tl.store(Q_ptr + out_row + qk_off + 1, s_tile, mask=mask_dek)
+                    tl.store(K_ptr + out_row + qk_off, s_tile, mask=mask_dek)
+                    tl.store(K_ptr + out_row + qk_off + 1, z_pair, mask=mask_dek)
+                    v0 = tl.load(QKV_ptr + in_row + 120 + qk_off, mask=mask_dek, other=0.0).to(tl.float32)
+                    v1 = tl.load(QKV_ptr + in_row + 120 + qk_off + 1, mask=mask_dek, other=0.0).to(tl.float32)
+                    tl.store(V_ptr + out_row + qk_off, v0, mask=mask_dek)
+                    tl.store(V_ptr + out_row + qk_off + 1, v1, mask=mask_dek)
+
+                # Pass B: N_NA_BLOCKS Non-Abelian SO(3)+1 blocks (ch NA_START_CH..59)
                 H_NA = H - N_VAULT - N_ABELIAN
                 h_na = h - (N_VAULT + N_ABELIAN)
-                offs_nb = tl.arange(0, 8).to(tl.int64)
+                offs_nb = tl.arange(0, NA_LANES).to(tl.int64)
                 mask_nb = mask & (offs_nb[None, :] < N_NA_BLOCKS)
                 ch_nb = NA_START_CH + offs_nb[None, :] * 4
 
@@ -629,8 +667,10 @@ if HAS_TRITON:
         N_VAULT: tl.constexpr,
         N_ABELIAN: tl.constexpr,
         N_NA_BLOCKS: tl.constexpr,
+        NA_LANES: tl.constexpr,
         scale_q,
         z_scale,
+        VAULT_DEKKER: tl.constexpr,
         BLOCK_T: tl.constexpr,
     ):
         """Exact CTA-uniform role-split backward for `_graded_qkv_60_4_fwd_kernel`."""
@@ -651,8 +691,9 @@ if HAS_TRITON:
         offs_p = tl.arange(0, 32).to(tl.int64)
         qk_off = 2 * offs_p[None, :]
         is_content_qk = offs_p[None, :] < 30
+        is_hi_pair = offs_p[None, :] == 30
 
-        # --- Role 1: Pure NoPE Vault ---
+        # --- Role 1: Vault ---
         if h < N_VAULT:
             dq0 = tl.load(DQ_ptr + out_row + qk_off, mask=mask & is_content_qk, other=0.0).to(tl.float32) * scale_q
             dq1 = tl.load(DQ_ptr + out_row + qk_off + 1, mask=mask & is_content_qk, other=0.0).to(tl.float32) * scale_q
@@ -667,18 +708,27 @@ if HAS_TRITON:
             tl.store(DQKV_ptr + in_row + 60 + qk_off + 1, dk1, mask=mask & is_content_qk)
             tl.store(DQKV_ptr + in_row + 120 + qk_off, dv0, mask=mask)
             tl.store(DQKV_ptr + in_row + 120 + qk_off + 1, dv1, mask=mask)
-            tl.store(DC_ptr + c_off, tl.zeros([BLOCK_T], dtype=tl.float32), mask=mask_t)
+            if VAULT_DEKKER:
+                c = tl.load(C_ptr + c_off, mask=mask_t, other=0.0).to(tl.float32)
+                lam = tl.load(LAM_ptr + h).to(tl.float32)
+                dq_d = tl.load(DQ_ptr + out_row + qk_off, mask=mask & is_hi_pair, other=0.0).to(tl.float32)
+                dk_d = tl.load(DK_ptr + out_row + qk_off + 1, mask=mask & is_hi_pair, other=0.0).to(tl.float32)
+                dz_t = tl.sum(tl.where(is_hi_pair & mask, -dq_d + dk_d, 0.0), axis=1)
+                tl.store(DC_ptr + c_off, dz_t * (lam * z_scale), mask=mask_t)
+                tl.atomic_add(DLAM_ptr + h, tl.sum(dz_t * c * z_scale, axis=0))
+            else:
+                tl.store(DC_ptr + c_off, tl.zeros([BLOCK_T], dtype=tl.float32), mask=mask_t)
         else:
             c = tl.load(C_ptr + c_off, mask=mask_t, other=0.0).to(tl.float32)
             lam = tl.load(LAM_ptr + h).to(tl.float32)
-            freq = tl.load(F_ptr + offs_p).to(tl.float32)
-            phi = c[:, None] * freq[None, :]
-            cos_p = tl.cos(phi)
-            sin_p = tl.sin(phi)
-            is_hi_pair = offs_p[None, :] == 30
 
             # --- Role 2: Pure Paper-1 Abelian SO(2) + 60+4 Dekker ---
             if h < (N_VAULT + N_ABELIAN):
+                freq = tl.load(F_ptr + offs_p).to(tl.float32)
+                phi = c[:, None] * freq[None, :]
+                cos_p = tl.cos(phi)
+                sin_p = tl.sin(phi)
+
                 dqy0 = tl.load(DQ_ptr + out_row + qk_off, mask=mask, other=0.0).to(tl.float32)
                 dqy1 = tl.load(DQ_ptr + out_row + qk_off + 1, mask=mask, other=0.0).to(tl.float32)
                 dky0 = tl.load(DK_ptr + out_row + qk_off, mask=mask, other=0.0).to(tl.float32)
@@ -727,66 +777,84 @@ if HAS_TRITON:
                 tl.atomic_add(DLAM_ptr + h, tl.sum(dz_t * c * z_scale, axis=0))
             else:
                 # --- Role 3: Non-Abelian Graded Fiber ---
-                AB_PAIRS = 30 - 2 * N_NA_BLOCKS
-                NA_START_CH = 2 * AB_PAIRS
-                is_ab_qk = offs_p[None, :] < AB_PAIRS
+                AB_PAIRS: tl.constexpr = 30 - 2 * N_NA_BLOCKS
+                NA_START_CH: tl.constexpr = 2 * AB_PAIRS
                 is_dekker = offs_p[None, :] >= 30
-                is_ab_v = is_ab_qk | is_dekker
-                mask_ab_qk = mask & is_ab_qk
-                mask_ab_v = mask & is_ab_v
 
-                # Pass A: Abelian SO(2) + Dekker STE
-                dqy0 = tl.load(DQ_ptr + out_row + qk_off, mask=mask & (is_ab_qk | is_dekker), other=0.0).to(tl.float32)
-                dqy1 = tl.load(DQ_ptr + out_row + qk_off + 1, mask=mask & (is_ab_qk | is_dekker), other=0.0).to(tl.float32)
-                dky0 = tl.load(DK_ptr + out_row + qk_off, mask=mask & (is_ab_qk | is_dekker), other=0.0).to(tl.float32)
-                dky1 = tl.load(DK_ptr + out_row + qk_off + 1, mask=mask & (is_ab_qk | is_dekker), other=0.0).to(tl.float32)
-                dvy0 = tl.load(DV_ptr + out_row + qk_off, mask=mask_ab_v, other=0.0).to(tl.float32)
-                dvy1 = tl.load(DV_ptr + out_row + qk_off + 1, mask=mask_ab_v, other=0.0).to(tl.float32)
+                if AB_PAIRS > 0:
+                    freq = tl.load(F_ptr + offs_p).to(tl.float32)
+                    phi = c[:, None] * freq[None, :]
+                    cos_p = tl.cos(phi)
+                    sin_p = tl.sin(phi)
 
-                q0 = tl.load(QKV_ptr + in_row + qk_off, mask=mask_ab_qk, other=0.0).to(tl.float32)
-                q1 = tl.load(QKV_ptr + in_row + qk_off + 1, mask=mask_ab_qk, other=0.0).to(tl.float32)
-                k0 = tl.load(QKV_ptr + in_row + 60 + qk_off, mask=mask_ab_qk, other=0.0).to(tl.float32)
-                k1 = tl.load(QKV_ptr + in_row + 60 + qk_off + 1, mask=mask_ab_qk, other=0.0).to(tl.float32)
-                v0 = tl.load(QKV_ptr + in_row + 120 + qk_off, mask=mask_ab_v, other=0.0).to(tl.float32)
-                v1 = tl.load(QKV_ptr + in_row + 120 + qk_off + 1, mask=mask_ab_v, other=0.0).to(tl.float32)
+                    is_ab_qk = offs_p[None, :] < AB_PAIRS
+                    is_ab_v = is_ab_qk | is_dekker
+                    mask_ab_qk = mask & is_ab_qk
+                    mask_ab_v = mask & is_ab_v
 
-                qy0 = (q0 * cos_p - q1 * sin_p) * scale_q
-                qy1 = (q0 * sin_p + q1 * cos_p) * scale_q
-                dq0 = (dqy0 * cos_p + dqy1 * sin_p) * scale_q
-                dq1 = (-dqy0 * sin_p + dqy1 * cos_p) * scale_q
+                    dqy0 = tl.load(DQ_ptr + out_row + qk_off, mask=mask & (is_ab_qk | is_dekker), other=0.0).to(tl.float32)
+                    dqy1 = tl.load(DQ_ptr + out_row + qk_off + 1, mask=mask & (is_ab_qk | is_dekker), other=0.0).to(tl.float32)
+                    dky0 = tl.load(DK_ptr + out_row + qk_off, mask=mask & (is_ab_qk | is_dekker), other=0.0).to(tl.float32)
+                    dky1 = tl.load(DK_ptr + out_row + qk_off + 1, mask=mask & (is_ab_qk | is_dekker), other=0.0).to(tl.float32)
+                    dvy0 = tl.load(DV_ptr + out_row + qk_off, mask=mask_ab_v, other=0.0).to(tl.float32)
+                    dvy1 = tl.load(DV_ptr + out_row + qk_off + 1, mask=mask_ab_v, other=0.0).to(tl.float32)
 
-                ky0 = k0 * cos_p - k1 * sin_p
-                ky1 = k0 * sin_p + k1 * cos_p
-                dk0 = dky0 * cos_p + dky1 * sin_p
-                dk1 = -dky0 * sin_p + dky1 * cos_p
+                    q0 = tl.load(QKV_ptr + in_row + qk_off, mask=mask_ab_qk, other=0.0).to(tl.float32)
+                    q1 = tl.load(QKV_ptr + in_row + qk_off + 1, mask=mask_ab_qk, other=0.0).to(tl.float32)
+                    k0 = tl.load(QKV_ptr + in_row + 60 + qk_off, mask=mask_ab_qk, other=0.0).to(tl.float32)
+                    k1 = tl.load(QKV_ptr + in_row + 60 + qk_off + 1, mask=mask_ab_qk, other=0.0).to(tl.float32)
+                    v0 = tl.load(QKV_ptr + in_row + 120 + qk_off, mask=mask_ab_v, other=0.0).to(tl.float32)
+                    v1 = tl.load(QKV_ptr + in_row + 120 + qk_off + 1, mask=mask_ab_v, other=0.0).to(tl.float32)
 
-                vy0 = v0 * cos_p + v1 * sin_p
-                vy1 = -v0 * sin_p + v1 * cos_p
-                dv0 = dvy0 * cos_p - dvy1 * sin_p
-                dv1 = dvy0 * sin_p + dvy1 * cos_p
+                    qy0 = (q0 * cos_p - q1 * sin_p) * scale_q
+                    qy1 = (q0 * sin_p + q1 * cos_p) * scale_q
+                    dq0 = (dqy0 * cos_p + dqy1 * sin_p) * scale_q
+                    dq1 = (-dqy0 * sin_p + dqy1 * cos_p) * scale_q
 
-                tl.store(DQKV_ptr + in_row + qk_off, dq0, mask=mask_ab_qk)
-                tl.store(DQKV_ptr + in_row + qk_off + 1, dq1, mask=mask_ab_qk)
-                tl.store(DQKV_ptr + in_row + 60 + qk_off, dk0, mask=mask_ab_qk)
-                tl.store(DQKV_ptr + in_row + 60 + qk_off + 1, dk1, mask=mask_ab_qk)
-                tl.store(DQKV_ptr + in_row + 120 + qk_off, dv0, mask=mask_ab_v)
-                tl.store(DQKV_ptr + in_row + 120 + qk_off + 1, dv1, mask=mask_ab_v)
+                    ky0 = k0 * cos_p - k1 * sin_p
+                    ky1 = k0 * sin_p + k1 * cos_p
+                    dk0 = dky0 * cos_p + dky1 * sin_p
+                    dk1 = -dky0 * sin_p + dky1 * cos_p
 
-                dphi_qk = tl.where(
-                    mask_ab_qk,
-                    ((dqy1 * qy0 - dqy0 * qy1) + (dky1 * ky0 - dky0 * ky1)) * freq[None, :],
-                    0.0,
-                )
-                dphi_v = tl.where(mask_ab_v, -(dvy1 * vy0 - dvy0 * vy1) * freq[None, :], 0.0)
-                dz_t = tl.sum(tl.where(is_hi_pair & mask, -dqy0 + dky1, 0.0), axis=1)
+                    vy0 = v0 * cos_p + v1 * sin_p
+                    vy1 = -v0 * sin_p + v1 * cos_p
+                    dv0 = dvy0 * cos_p - dvy1 * sin_p
+                    dv1 = dvy0 * sin_p + dvy1 * cos_p
 
-                tl.store(DC_ptr + c_off, tl.sum(dphi_qk + dphi_v, axis=1) + dz_t * (lam * z_scale), mask=mask_t)
-                tl.atomic_add(DLAM_ptr + h, tl.sum(dz_t * c * z_scale, axis=0))
+                    tl.store(DQKV_ptr + in_row + qk_off, dq0, mask=mask_ab_qk)
+                    tl.store(DQKV_ptr + in_row + qk_off + 1, dq1, mask=mask_ab_qk)
+                    tl.store(DQKV_ptr + in_row + 60 + qk_off, dk0, mask=mask_ab_qk)
+                    tl.store(DQKV_ptr + in_row + 60 + qk_off + 1, dk1, mask=mask_ab_qk)
+                    tl.store(DQKV_ptr + in_row + 120 + qk_off, dv0, mask=mask_ab_v)
+                    tl.store(DQKV_ptr + in_row + 120 + qk_off + 1, dv1, mask=mask_ab_v)
 
-                # Pass B: 5 Non-Abelian SO(3)+1 blocks (sequential Q -> K -> V to minimize register pressure)
+                    dphi_qk = tl.where(
+                        mask_ab_qk,
+                        ((dqy1 * qy0 - dqy0 * qy1) + (dky1 * ky0 - dky0 * ky1)) * freq[None, :],
+                        0.0,
+                    )
+                    dphi_v = tl.where(mask_ab_v, -(dvy1 * vy0 - dvy0 * vy1) * freq[None, :], 0.0)
+                    dz_t = tl.sum(tl.where(is_hi_pair & mask, -dqy0 + dky1, 0.0), axis=1)
+
+                    tl.store(DC_ptr + c_off, tl.sum(dphi_qk + dphi_v, axis=1) + dz_t * (lam * z_scale), mask=mask_t)
+                    tl.atomic_add(DLAM_ptr + h, tl.sum(dz_t * c * z_scale, axis=0))
+                else:
+                    # 100% Head-Pure SO(3)+1: Dekker STE on ch 60..63 Q/K, raw copy on ch 60..63 V, zero SO(2) trig
+                    mask_dek = mask & is_dekker
+                    dqy0 = tl.load(DQ_ptr + out_row + qk_off, mask=mask_dek, other=0.0).to(tl.float32)
+                    dky1 = tl.load(DK_ptr + out_row + qk_off + 1, mask=mask_dek, other=0.0).to(tl.float32)
+                    dvy0 = tl.load(DV_ptr + out_row + qk_off, mask=mask_dek, other=0.0).to(tl.float32)
+                    dvy1 = tl.load(DV_ptr + out_row + qk_off + 1, mask=mask_dek, other=0.0).to(tl.float32)
+                    tl.store(DQKV_ptr + in_row + 120 + qk_off, dvy0, mask=mask_dek)
+                    tl.store(DQKV_ptr + in_row + 120 + qk_off + 1, dvy1, mask=mask_dek)
+                    dz_t = tl.sum(tl.where(is_hi_pair & mask, -dqy0 + dky1, 0.0), axis=1)
+                    tl.store(DC_ptr + c_off, dz_t * (lam * z_scale), mask=mask_t)
+                    tl.atomic_add(DLAM_ptr + h, tl.sum(dz_t * c * z_scale, axis=0))
+
+                # Pass B: N_NA_BLOCKS Non-Abelian SO(3)+1 blocks (sequential Q -> K -> V to minimize register pressure)
                 H_NA = H - N_VAULT - N_ABELIAN
                 h_na = h - (N_VAULT + N_ABELIAN)
-                offs_nb = tl.arange(0, 8).to(tl.int64)
+                offs_nb = tl.arange(0, NA_LANES).to(tl.int64)
                 mask_nb = mask & (offs_nb[None, :] < N_NA_BLOCKS)
                 ch_nb = NA_START_CH + offs_nb[None, :] * 4
 
@@ -874,6 +942,7 @@ if HAS_TRITON:
         N_VAULT: tl.constexpr,
         N_ABELIAN: tl.constexpr,
         N_NA_BLOCKS: tl.constexpr,
+        NA_LANES: tl.constexpr,
         BLOCK_T: tl.constexpr,
     ):
         """CTA-uniform role-split output un-rotation + transpose (B,H,T,64) -> (B,T,H*64)."""
@@ -892,40 +961,51 @@ if HAS_TRITON:
         offs_p = tl.arange(0, 32).to(tl.int64)
         p_off = 2 * offs_p[None, :]
 
-        # --- Role 1: Pure NoPE Vault ---
+        # --- Role 1: Vault ---
         if h < N_VAULT:
             x0 = tl.load(X_ptr + in_row + p_off, mask=mask, other=0.0).to(tl.float32)
             x1 = tl.load(X_ptr + in_row + p_off + 1, mask=mask, other=0.0).to(tl.float32)
             tl.store(Y_ptr + out_row + p_off, x0, mask=mask)
             tl.store(Y_ptr + out_row + p_off + 1, x1, mask=mask)
         else:
-            c = tl.load(C_ptr + (b * H + h) * T + offs_t64, mask=mask_t, other=0.0).to(tl.float32)
-            freq = tl.load(F_ptr + offs_p).to(tl.float32)
-            phi = c[:, None] * freq[None, :]
-            cos_p = tl.cos(phi)
-            sin_p = tl.sin(phi)
-
             # --- Role 2: Pure Paper-1 Abelian SO(2) ---
             if h < (N_VAULT + N_ABELIAN):
+                c = tl.load(C_ptr + (b * H + h) * T + offs_t64, mask=mask_t, other=0.0).to(tl.float32)
+                freq = tl.load(F_ptr + offs_p).to(tl.float32)
+                phi = c[:, None] * freq[None, :]
+                cos_p = tl.cos(phi)
+                sin_p = tl.sin(phi)
                 x0 = tl.load(X_ptr + in_row + p_off, mask=mask, other=0.0).to(tl.float32)
                 x1 = tl.load(X_ptr + in_row + p_off + 1, mask=mask, other=0.0).to(tl.float32)
                 tl.store(Y_ptr + out_row + p_off, x0 * cos_p - x1 * sin_p, mask=mask)
                 tl.store(Y_ptr + out_row + p_off + 1, x0 * sin_p + x1 * cos_p, mask=mask)
             else:
                 # --- Role 3: Non-Abelian Graded Fiber ---
-                AB_PAIRS = 30 - 2 * N_NA_BLOCKS
-                NA_START_CH = 2 * AB_PAIRS
-                is_ab_out = (offs_p[None, :] < AB_PAIRS) | (offs_p[None, :] >= 30)
-                mask_ab = mask & is_ab_out
-
-                x0 = tl.load(X_ptr + in_row + p_off, mask=mask_ab, other=0.0).to(tl.float32)
-                x1 = tl.load(X_ptr + in_row + p_off + 1, mask=mask_ab, other=0.0).to(tl.float32)
-                tl.store(Y_ptr + out_row + p_off, x0 * cos_p - x1 * sin_p, mask=mask_ab)
-                tl.store(Y_ptr + out_row + p_off + 1, x0 * sin_p + x1 * cos_p, mask=mask_ab)
+                AB_PAIRS: tl.constexpr = 30 - 2 * N_NA_BLOCKS
+                NA_START_CH: tl.constexpr = 2 * AB_PAIRS
+                if AB_PAIRS > 0:
+                    c = tl.load(C_ptr + (b * H + h) * T + offs_t64, mask=mask_t, other=0.0).to(tl.float32)
+                    freq = tl.load(F_ptr + offs_p).to(tl.float32)
+                    phi = c[:, None] * freq[None, :]
+                    cos_p = tl.cos(phi)
+                    sin_p = tl.sin(phi)
+                    is_ab_out = (offs_p[None, :] < AB_PAIRS) | (offs_p[None, :] >= 30)
+                    mask_ab = mask & is_ab_out
+                    x0 = tl.load(X_ptr + in_row + p_off, mask=mask_ab, other=0.0).to(tl.float32)
+                    x1 = tl.load(X_ptr + in_row + p_off + 1, mask=mask_ab, other=0.0).to(tl.float32)
+                    tl.store(Y_ptr + out_row + p_off, x0 * cos_p - x1 * sin_p, mask=mask_ab)
+                    tl.store(Y_ptr + out_row + p_off + 1, x0 * sin_p + x1 * cos_p, mask=mask_ab)
+                else:
+                    # 100% Head-Pure SO(3)+1: raw copy ch 60..63, zero SO(2) trig
+                    mask_dek = mask & (offs_p[None, :] >= 30)
+                    x0 = tl.load(X_ptr + in_row + p_off, mask=mask_dek, other=0.0).to(tl.float32)
+                    x1 = tl.load(X_ptr + in_row + p_off + 1, mask=mask_dek, other=0.0).to(tl.float32)
+                    tl.store(Y_ptr + out_row + p_off, x0, mask=mask_dek)
+                    tl.store(Y_ptr + out_row + p_off + 1, x1, mask=mask_dek)
 
                 H_NA = H - N_VAULT - N_ABELIAN
                 h_na = h - (N_VAULT + N_ABELIAN)
-                offs_nb = tl.arange(0, 8).to(tl.int64)
+                offs_nb = tl.arange(0, NA_LANES).to(tl.int64)
                 mask_nb = mask & (offs_nb[None, :] < N_NA_BLOCKS)
                 ch_nb = NA_START_CH + offs_nb[None, :] * 4
 
@@ -960,6 +1040,7 @@ if HAS_TRITON:
         N_VAULT: tl.constexpr,
         N_ABELIAN: tl.constexpr,
         N_NA_BLOCKS: tl.constexpr,
+        NA_LANES: tl.constexpr,
         BLOCK_T: tl.constexpr,
     ):
         """Exact CTA-uniform role-split backward for `_graded_out_64_fwd_kernel`."""
@@ -979,7 +1060,7 @@ if HAS_TRITON:
         offs_p = tl.arange(0, 32).to(tl.int64)
         p_off = 2 * offs_p[None, :]
 
-        # --- Role 1: Pure NoPE Vault ---
+        # --- Role 1: Vault ---
         if h < N_VAULT:
             dy0 = tl.load(DY_ptr + out_row + p_off, mask=mask, other=0.0).to(tl.float32)
             dy1 = tl.load(DY_ptr + out_row + p_off + 1, mask=mask, other=0.0).to(tl.float32)
@@ -987,14 +1068,14 @@ if HAS_TRITON:
             tl.store(DX_ptr + in_row + p_off + 1, dy1, mask=mask)
             tl.store(DC_ptr + c_off, tl.zeros([BLOCK_T], dtype=tl.float32), mask=mask_t)
         else:
-            c = tl.load(C_ptr + c_off, mask=mask_t, other=0.0).to(tl.float32)
-            freq = tl.load(F_ptr + offs_p).to(tl.float32)
-            phi = c[:, None] * freq[None, :]
-            cos_p = tl.cos(phi)
-            sin_p = tl.sin(phi)
-
             # --- Role 2: Pure Paper-1 Abelian SO(2) ---
             if h < (N_VAULT + N_ABELIAN):
+                c = tl.load(C_ptr + c_off, mask=mask_t, other=0.0).to(tl.float32)
+                freq = tl.load(F_ptr + offs_p).to(tl.float32)
+                phi = c[:, None] * freq[None, :]
+                cos_p = tl.cos(phi)
+                sin_p = tl.sin(phi)
+
                 x0 = tl.load(X_ptr + in_row + p_off, mask=mask, other=0.0).to(tl.float32)
                 x1 = tl.load(X_ptr + in_row + p_off + 1, mask=mask, other=0.0).to(tl.float32)
                 dy0 = tl.load(DY_ptr + out_row + p_off, mask=mask, other=0.0).to(tl.float32)
@@ -1008,26 +1089,39 @@ if HAS_TRITON:
                 tl.store(DC_ptr + c_off, tl.sum(dphi, axis=1), mask=mask_t)
             else:
                 # --- Role 3: Non-Abelian Graded Fiber ---
-                AB_PAIRS = 30 - 2 * N_NA_BLOCKS
-                NA_START_CH = 2 * AB_PAIRS
-                is_ab_out = (offs_p[None, :] < AB_PAIRS) | (offs_p[None, :] >= 30)
-                mask_ab = mask & is_ab_out
+                AB_PAIRS: tl.constexpr = 30 - 2 * N_NA_BLOCKS
+                NA_START_CH: tl.constexpr = 2 * AB_PAIRS
+                if AB_PAIRS > 0:
+                    c = tl.load(C_ptr + c_off, mask=mask_t, other=0.0).to(tl.float32)
+                    freq = tl.load(F_ptr + offs_p).to(tl.float32)
+                    phi = c[:, None] * freq[None, :]
+                    cos_p = tl.cos(phi)
+                    sin_p = tl.sin(phi)
 
-                x0 = tl.load(X_ptr + in_row + p_off, mask=mask_ab, other=0.0).to(tl.float32)
-                x1 = tl.load(X_ptr + in_row + p_off + 1, mask=mask_ab, other=0.0).to(tl.float32)
-                dy0 = tl.load(DY_ptr + out_row + p_off, mask=mask_ab, other=0.0).to(tl.float32)
-                dy1 = tl.load(DY_ptr + out_row + p_off + 1, mask=mask_ab, other=0.0).to(tl.float32)
+                    is_ab_out = (offs_p[None, :] < AB_PAIRS) | (offs_p[None, :] >= 30)
+                    mask_ab = mask & is_ab_out
+                    x0 = tl.load(X_ptr + in_row + p_off, mask=mask_ab, other=0.0).to(tl.float32)
+                    x1 = tl.load(X_ptr + in_row + p_off + 1, mask=mask_ab, other=0.0).to(tl.float32)
+                    dy0 = tl.load(DY_ptr + out_row + p_off, mask=mask_ab, other=0.0).to(tl.float32)
+                    dy1 = tl.load(DY_ptr + out_row + p_off + 1, mask=mask_ab, other=0.0).to(tl.float32)
 
-                y0 = x0 * cos_p - x1 * sin_p
-                y1 = x0 * sin_p + x1 * cos_p
-                tl.store(DX_ptr + in_row + p_off, dy0 * cos_p + dy1 * sin_p, mask=mask_ab)
-                tl.store(DX_ptr + in_row + p_off + 1, -dy0 * sin_p + dy1 * cos_p, mask=mask_ab)
-                dphi = tl.where(mask_ab, (dy1 * y0 - dy0 * y1) * freq[None, :], 0.0)
-                tl.store(DC_ptr + c_off, tl.sum(dphi, axis=1), mask=mask_t)
+                    y0 = x0 * cos_p - x1 * sin_p
+                    y1 = x0 * sin_p + x1 * cos_p
+                    tl.store(DX_ptr + in_row + p_off, dy0 * cos_p + dy1 * sin_p, mask=mask_ab)
+                    tl.store(DX_ptr + in_row + p_off + 1, -dy0 * sin_p + dy1 * cos_p, mask=mask_ab)
+                    dphi = tl.where(mask_ab, (dy1 * y0 - dy0 * y1) * freq[None, :], 0.0)
+                    tl.store(DC_ptr + c_off, tl.sum(dphi, axis=1), mask=mask_t)
+                else:
+                    mask_dek = mask & (offs_p[None, :] >= 30)
+                    dy0 = tl.load(DY_ptr + out_row + p_off, mask=mask_dek, other=0.0).to(tl.float32)
+                    dy1 = tl.load(DY_ptr + out_row + p_off + 1, mask=mask_dek, other=0.0).to(tl.float32)
+                    tl.store(DX_ptr + in_row + p_off, dy0, mask=mask_dek)
+                    tl.store(DX_ptr + in_row + p_off + 1, dy1, mask=mask_dek)
+                    tl.store(DC_ptr + c_off, tl.zeros([BLOCK_T], dtype=tl.float32), mask=mask_t)
 
                 H_NA = H - N_VAULT - N_ABELIAN
                 h_na = h - (N_VAULT + N_ABELIAN)
-                offs_nb = tl.arange(0, 8).to(tl.int64)
+                offs_nb = tl.arange(0, NA_LANES).to(tl.int64)
                 mask_nb = mask & (offs_nb[None, :] < N_NA_BLOCKS)
                 ch_nb = NA_START_CH + offs_nb[None, :] * 4
 
@@ -1073,15 +1167,17 @@ def _graded_qkv_60_4_fwd_op(
     n_abelian: int,
     n_na_blocks: int,
     split_bf16: bool,
+    vault_dekker: bool = False,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Role-split forward QKV + 60+4 Dekker assembly (`Vault` NoPE / `Abelian` SO(2) / `Graded` SO(2)+SO(3))."""
+    """Role-split forward QKV + 60+4 Dekker assembly (`Vault` NoPE/Dekker / `Abelian` SO(2) / `Graded` SO(2)+SO(3))."""
     B, T, H, _ = qkv_compact.shape
-    if not (1 <= n_na_blocks <= 8):
-        raise ValueError(f"n_na_blocks must be in [1, 8] for 8-lane Triton kernel, got {n_na_blocks}")
+    if not (1 <= n_na_blocks <= 15):
+        raise ValueError(f"n_na_blocks must be in [1, 15], got {n_na_blocks}")
     if n_vault < 0 or n_abelian < 0 or (n_vault + n_abelian) > H:
         raise ValueError(f"Invalid head split n_vault={n_vault}, n_abelian={n_abelian} for H={H}")
     h_na_start = n_vault + n_abelian
     h_na = H - h_na_start
+    na_lanes = 8 if n_na_blocks <= 8 else 16
     if HAS_TRITON and qkv_compact.is_cuda:
         qkv_c = qkv_compact.contiguous()
         gl_c = g_l_na.float().contiguous()
@@ -1106,10 +1202,12 @@ def _graded_qkv_60_4_fwd_op(
             N_VAULT=n_vault,
             N_ABELIAN=n_abelian,
             N_NA_BLOCKS=n_na_blocks,
+            NA_LANES=na_lanes,
             scale_q=Q_SCALE_60_TO_64,
             s_bf16=S_BF16_64,
             z_scale=Z_SCALE_64,
             SPLIT_BF16=split_bf16,
+            VAULT_DEKKER=vault_dekker,
             BLOCK_T=BLOCK_T,
         )
         return q_out, k_out, v_out
@@ -1123,11 +1221,24 @@ def _graded_qkv_60_4_fwd_op(
     k_out = torch.zeros((B, H, T, 64), dtype=torch.float32, device=qkv_compact.device)
     v_out = torch.zeros((B, H, T, 64), dtype=torch.float32, device=qkv_compact.device)
 
-    # Role 1: Vault pure NoPE
+    # Role 1: Vault (pure NoPE or linear Dekker 60+4, zero SO(2) trig)
     if n_vault > 0:
         q_out[:, :n_vault, :, :60] = q_in[:, :n_vault] * Q_SCALE_60_TO_64
         k_out[:, :n_vault, :, :60] = k_in[:, :n_vault]
         v_out[:, :n_vault, :, :] = v_in[:, :n_vault]
+        if vault_dekker:
+            c_v = clock_f32[:, :n_vault].float()
+            lam_v = lambdas_f32[:n_vault].float().view(1, n_vault, 1)
+            zv_full = (lam_v * c_v) * Z_SCALE_64
+            if split_bf16:
+                zv_hi = zv_full.to(torch.bfloat16).float()
+                zv_lo = (zv_full - zv_hi).to(torch.bfloat16).float()
+            else:
+                zv_hi = zv_full
+                zv_lo = torch.zeros_like(zv_full)
+            sv_t = torch.full_like(zv_hi, S_BF16_64)
+            q_out[:, :n_vault, :, 60:64] = torch.stack([-zv_hi, sv_t, -zv_lo, sv_t], dim=-1)
+            k_out[:, :n_vault, :, 60:64] = torch.stack([sv_t, zv_hi, sv_t, zv_lo], dim=-1)
 
     # Shared Dekker & rotary angles for active heads (n_vault .. H-1)
     if n_vault < H:
@@ -1146,26 +1257,30 @@ def _graded_qkv_60_4_fwd_op(
         q_out[:, n_vault:, :, 60:64] = q_dec
         k_out[:, n_vault:, :, 60:64] = k_dec
 
-        phi_act = c_act.unsqueeze(-1) * inv_freq_f32.float().view(1, 1, 1, 32)
-        cos_act, sin_act = torch.cos(phi_act), torch.sin(phi_act)
+        ab_pairs = 30 - 2 * n_na_blocks
+        need_trig = (n_abelian > 0) or (h_na > 0 and ab_pairs > 0)
+        cos_act: Optional[torch.Tensor] = None
+        sin_act: Optional[torch.Tensor] = None
+        if need_trig:
+            phi_act = c_act.unsqueeze(-1) * inv_freq_f32.float().view(1, 1, 1, 32)
+            cos_act, sin_act = torch.cos(phi_act), torch.sin(phi_act)
 
         # Role 2: Pure Abelian SO(2)
         if n_abelian > 0:
+            assert cos_act is not None and sin_act is not None
             s_ab = slice(n_vault, h_na_start)
             c_ab, s_ab_sin = cos_act[:, :n_abelian], sin_act[:, :n_abelian]
             q_out[:, s_ab, :, :60] = apply_rotary(q_in[:, s_ab], c_ab[..., :30], s_ab_sin[..., :30]) * Q_SCALE_60_TO_64
             k_out[:, s_ab, :, :60] = apply_rotary(k_in[:, s_ab], c_ab[..., :30], s_ab_sin[..., :30])
             v_out[:, s_ab, :, :] = apply_rotary(v_in[:, s_ab], c_ab, -s_ab_sin)
 
-        # Role 3: Non-Abelian Graded Fiber
+        # Role 3: Non-Abelian Graded Fiber (or 100% Pure SO(3)+1 when ab_pairs == 0)
         if h_na > 0:
-            ab_pairs = 30 - 2 * n_na_blocks
             na_start = 2 * ab_pairs
             s_na = slice(h_na_start, H)
-            c_na, s_na_sin = cos_act[:, n_abelian:], sin_act[:, n_abelian:]
-
-            # Abelian channels 0..na_start-1 for Q/K/V and 60..63 for V
             if ab_pairs > 0:
+                assert cos_act is not None and sin_act is not None
+                c_na, s_na_sin = cos_act[:, n_abelian:], sin_act[:, n_abelian:]
                 q_out[:, s_na, :, :na_start] = (
                     apply_rotary(q_in[:, s_na, :, :na_start], c_na[..., :ab_pairs], s_na_sin[..., :ab_pairs])
                     * Q_SCALE_60_TO_64
@@ -1176,9 +1291,11 @@ def _graded_qkv_60_4_fwd_op(
                 v_out[:, s_na, :, :na_start] = apply_rotary(
                     v_in[:, s_na, :, :na_start], c_na[..., :ab_pairs], -s_na_sin[..., :ab_pairs]
                 )
-            v_out[:, s_na, :, 60:64] = apply_rotary(
-                v_in[:, s_na, :, 60:64], c_na[..., 30:32], -s_na_sin[..., 30:32]
-            )
+                v_out[:, s_na, :, 60:64] = apply_rotary(
+                    v_in[:, s_na, :, 60:64], c_na[..., 30:32], -s_na_sin[..., 30:32]
+                )
+            else:
+                v_out[:, s_na, :, 60:64] = v_in[:, s_na, :, 60:64]
 
             # Non-Abelian SO(3)+1 channels na_start..59
             gl_inv = quat_conj(g_l_na.float().permute(0, 1, 3, 2, 4))  # (B, H_na, T, n_na_blocks, 4)
@@ -1209,6 +1326,7 @@ def _(
     n_abelian: int,
     n_na_blocks: int,
     split_bf16: bool,
+    vault_dekker: bool = False,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     B, T, H, _ = qkv_compact.shape
     return (
@@ -1231,14 +1349,16 @@ def _graded_qkv_60_4_bwd_op(
     n_vault: int,
     n_abelian: int,
     n_na_blocks: int,
+    vault_dekker: bool = False,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     B, T, H, _ = qkv_compact.shape
-    if not (1 <= n_na_blocks <= 8):
-        raise ValueError(f"n_na_blocks must be in [1, 8] for 8-lane Triton kernel, got {n_na_blocks}")
+    if not (1 <= n_na_blocks <= 15):
+        raise ValueError(f"n_na_blocks must be in [1, 15], got {n_na_blocks}")
     if n_vault < 0 or n_abelian < 0 or (n_vault + n_abelian) > H:
         raise ValueError(f"Invalid head split n_vault={n_vault}, n_abelian={n_abelian} for H={H}")
     h_na_start = n_vault + n_abelian
     h_na = H - h_na_start
+    na_lanes = 8 if n_na_blocks <= 8 else 16
     if HAS_TRITON and qkv_compact.is_cuda:
         dq_c, dk_c, dv_c = dq.contiguous(), dk.contiguous(), dv.contiguous()
         qkv_c = qkv_compact.contiguous()
@@ -1269,8 +1389,10 @@ def _graded_qkv_60_4_bwd_op(
             N_VAULT=n_vault,
             N_ABELIAN=n_abelian,
             N_NA_BLOCKS=n_na_blocks,
+            NA_LANES=na_lanes,
             scale_q=Q_SCALE_60_TO_64,
             z_scale=Z_SCALE_64,
+            VAULT_DEKKER=vault_dekker,
             BLOCK_T=BLOCK_T,
         )
         return dqkv, dgl, dc, dlam
@@ -1292,13 +1414,24 @@ def _graded_qkv_60_4_bwd_op(
         dq_out[:, :n_vault] = dq_f[:, :n_vault, :, :60] * Q_SCALE_60_TO_64
         dk_out[:, :n_vault] = dk_f[:, :n_vault, :, :60]
         dv_out[:, :n_vault] = dv_f[:, :n_vault]
+        if vault_dekker:
+            c_v = clock_f32[:, :n_vault].float()
+            lam_v = lambdas_f32[:n_vault].float().view(1, n_vault, 1)
+            dz_v = -dq_f[:, :n_vault, :, 60] + dk_f[:, :n_vault, :, 61]
+            dc[:, :n_vault] = dz_v * (lam_v * Z_SCALE_64)
+            dlam[:n_vault] = (dz_v * c_v * Z_SCALE_64).sum(dim=(0, 2))
 
     if n_vault < H:
         c_act = clock_f32[:, n_vault:].float()
         lam_act = lambdas_f32[n_vault:].float().view(1, H - n_vault, 1)
         freq = inv_freq_f32.float()
-        phi_act = c_act.unsqueeze(-1) * freq.view(1, 1, 1, 32)
-        cos_act, sin_act = torch.cos(phi_act), torch.sin(phi_act)
+        ab_pairs = 30 - 2 * n_na_blocks
+        need_trig = (n_abelian > 0) or (h_na > 0 and ab_pairs > 0)
+        cos_act: Optional[torch.Tensor] = None
+        sin_act: Optional[torch.Tensor] = None
+        if need_trig:
+            phi_act = c_act.unsqueeze(-1) * freq.view(1, 1, 1, 32)
+            cos_act, sin_act = torch.cos(phi_act), torch.sin(phi_act)
 
         # Dekker STE gradient for active heads
         dz_act = -dq_f[:, n_vault:, :, 60] + dk_f[:, n_vault:, :, 61]
@@ -1312,6 +1445,7 @@ def _graded_qkv_60_4_bwd_op(
             return (sign * (dy1 * y0 - dy0 * y1) * f_p.view(1, 1, 1, -1)).sum(dim=-1)
 
         if n_abelian > 0:
+            assert cos_act is not None and sin_act is not None
             s_ab = slice(n_vault, h_na_start)
             c_ab, s_ab_sin = cos_act[:, :n_abelian], sin_act[:, :n_abelian]
             dq_out[:, s_ab] = apply_rotary(dq_f[:, s_ab, :, :60] * Q_SCALE_60_TO_64, c_ab[..., :30], -s_ab_sin[..., :30])
@@ -1324,12 +1458,11 @@ def _graded_qkv_60_4_bwd_op(
             )
 
         if h_na > 0:
-            ab_pairs = 30 - 2 * n_na_blocks
             na_start = 2 * ab_pairs
             s_na = slice(h_na_start, H)
-            c_na, s_na_sin = cos_act[:, n_abelian:], sin_act[:, n_abelian:]
-
             if ab_pairs > 0:
+                assert cos_act is not None and sin_act is not None
+                c_na, s_na_sin = cos_act[:, n_abelian:], sin_act[:, n_abelian:]
                 dq_out[:, s_na, :, :na_start] = apply_rotary(
                     dq_f[:, s_na, :, :na_start] * Q_SCALE_60_TO_64, c_na[..., :ab_pairs], -s_na_sin[..., :ab_pairs]
                 )
@@ -1365,10 +1498,12 @@ def _graded_qkv_60_4_bwd_op(
                         -1.0,
                     )
                 )
-            dv_out[:, s_na, :, 60:64] = apply_rotary(dv_f[:, s_na, :, 60:64], c_na[..., 30:32], s_na_sin[..., 30:32])
-            dc[:, s_na] += _rot_dphi(
-                v_in[:, s_na, :, 60:64], dv_f[:, s_na, :, 60:64], c_na[..., 30:32], s_na_sin[..., 30:32], freq[30:32], -1.0
-            )
+                dv_out[:, s_na, :, 60:64] = apply_rotary(dv_f[:, s_na, :, 60:64], c_na[..., 30:32], s_na_sin[..., 30:32])
+                dc[:, s_na] += _rot_dphi(
+                    v_in[:, s_na, :, 60:64], dv_f[:, s_na, :, 60:64], c_na[..., 30:32], s_na_sin[..., 30:32], freq[30:32], -1.0
+                )
+            else:
+                dv_out[:, s_na, :, 60:64] = dv_f[:, s_na, :, 60:64]
 
             gl_t = g_l_na.float().permute(0, 1, 3, 2, 4)
             gl_inv = quat_conj(gl_t)
@@ -1417,6 +1552,7 @@ def _(
     n_vault: int,
     n_abelian: int,
     n_na_blocks: int,
+    vault_dekker: bool = False,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     return (
         torch.empty_like(qkv_compact, memory_format=torch.contiguous_format),
@@ -1427,11 +1563,12 @@ def _(
 
 
 def _graded_qkv_setup(ctx: Any, inputs: Tuple[Any, ...], output: Any) -> None:
-    qkv_compact, g_l_na, clock_f32, lambdas_f32, inv_freq_f32, n_vault, n_abelian, n_na_blocks, _ = inputs
+    qkv_compact, g_l_na, clock_f32, lambdas_f32, inv_freq_f32, n_vault, n_abelian, n_na_blocks, _, vault_dekker = inputs
     ctx.save_for_backward(qkv_compact, g_l_na, clock_f32, lambdas_f32, inv_freq_f32)
     ctx.n_vault = n_vault
     ctx.n_abelian = n_abelian
     ctx.n_na_blocks = n_na_blocks
+    ctx.vault_dekker = vault_dekker
 
 
 def _graded_qkv_bwd(ctx: Any, dq: torch.Tensor, dk: torch.Tensor, dv: torch.Tensor):
@@ -1448,8 +1585,9 @@ def _graded_qkv_bwd(ctx: Any, dq: torch.Tensor, dk: torch.Tensor, dv: torch.Tens
         ctx.n_vault,
         ctx.n_abelian,
         ctx.n_na_blocks,
+        ctx.vault_dekker,
     )
-    return dqkv, dgl, dc, dlam, None, None, None, None, None
+    return dqkv, dgl, dc, dlam, None, None, None, None, None, None
 
 
 _graded_qkv_60_4_fwd_op.register_autograd(_graded_qkv_bwd, setup_context=_graded_qkv_setup)
@@ -1466,12 +1604,13 @@ def _graded_out_64_fwd_op(
     n_na_blocks: int,
 ) -> torch.Tensor:
     B, H, T, _ = x_bhtd.shape
-    if not (1 <= n_na_blocks <= 8):
-        raise ValueError(f"n_na_blocks must be in [1, 8] for 8-lane Triton kernel, got {n_na_blocks}")
+    if not (1 <= n_na_blocks <= 15):
+        raise ValueError(f"n_na_blocks must be in [1, 15], got {n_na_blocks}")
     if n_vault < 0 or n_abelian < 0 or (n_vault + n_abelian) > H:
         raise ValueError(f"Invalid head split n_vault={n_vault}, n_abelian={n_abelian} for H={H}")
     h_na_start = n_vault + n_abelian
     h_na = H - h_na_start
+    na_lanes = 8 if n_na_blocks <= 8 else 16
     if HAS_TRITON and x_bhtd.is_cuda:
         x_c = x_bhtd.contiguous()
         gl_c = g_l_na.float().contiguous()
@@ -1490,6 +1629,7 @@ def _graded_out_64_fwd_op(
             N_VAULT=n_vault,
             N_ABELIAN=n_abelian,
             N_NA_BLOCKS=n_na_blocks,
+            NA_LANES=na_lanes,
             BLOCK_T=BLOCK_T,
         )
         return y_out
@@ -1499,21 +1639,29 @@ def _graded_out_64_fwd_op(
     if n_vault > 0:
         y[:, :n_vault] = xf[:, :n_vault]
     if n_vault < H:
-        phi_act = clock_f32[:, n_vault:].float().unsqueeze(-1) * inv_freq_f32.float().view(1, 1, 1, 32)
-        cos_act, sin_act = torch.cos(phi_act), torch.sin(phi_act)
+        ab_pairs = 30 - 2 * n_na_blocks
+        need_trig = (n_abelian > 0) or (h_na > 0 and ab_pairs > 0)
+        cos_act: Optional[torch.Tensor] = None
+        sin_act: Optional[torch.Tensor] = None
+        if need_trig:
+            phi_act = clock_f32[:, n_vault:].float().unsqueeze(-1) * inv_freq_f32.float().view(1, 1, 1, 32)
+            cos_act, sin_act = torch.cos(phi_act), torch.sin(phi_act)
         if n_abelian > 0:
+            assert cos_act is not None and sin_act is not None
             s_ab = slice(n_vault, h_na_start)
             y[:, s_ab] = apply_rotary(xf[:, s_ab], cos_act[:, :n_abelian], sin_act[:, :n_abelian])
         if h_na > 0:
-            ab_pairs = 30 - 2 * n_na_blocks
             na_start = 2 * ab_pairs
             s_na = slice(h_na_start, H)
-            c_na, s_na_sin = cos_act[:, n_abelian:], sin_act[:, n_abelian:]
             if ab_pairs > 0:
+                assert cos_act is not None and sin_act is not None
+                c_na, s_na_sin = cos_act[:, n_abelian:], sin_act[:, n_abelian:]
                 y[:, s_na, :, :na_start] = apply_rotary(
                     xf[:, s_na, :, :na_start], c_na[..., :ab_pairs], s_na_sin[..., :ab_pairs]
                 )
-            y[:, s_na, :, 60:64] = apply_rotary(xf[:, s_na, :, 60:64], c_na[..., 30:32], s_na_sin[..., 30:32])
+                y[:, s_na, :, 60:64] = apply_rotary(xf[:, s_na, :, 60:64], c_na[..., 30:32], s_na_sin[..., 30:32])
+            else:
+                y[:, s_na, :, 60:64] = xf[:, s_na, :, 60:64]
             gl_t = g_l_na.float().permute(0, 1, 3, 2, 4)
             x_na = xf[:, s_na, :, na_start:60].reshape(B, h_na, T, n_na_blocks, 4)
             y[:, s_na, :, na_start:60] = quat_act_so3(gl_t, x_na).reshape(B, h_na, T, 4 * n_na_blocks)
@@ -1546,12 +1694,13 @@ def _graded_out_64_bwd_op(
     n_na_blocks: int,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     B, H, T, _ = x_bhtd.shape
-    if not (1 <= n_na_blocks <= 8):
-        raise ValueError(f"n_na_blocks must be in [1, 8] for 8-lane Triton kernel, got {n_na_blocks}")
+    if not (1 <= n_na_blocks <= 15):
+        raise ValueError(f"n_na_blocks must be in [1, 15], got {n_na_blocks}")
     if n_vault < 0 or n_abelian < 0 or (n_vault + n_abelian) > H:
         raise ValueError(f"Invalid head split n_vault={n_vault}, n_abelian={n_abelian} for H={H}")
     h_na_start = n_vault + n_abelian
     h_na = H - h_na_start
+    na_lanes = 8 if n_na_blocks <= 8 else 16
     if HAS_TRITON and x_bhtd.is_cuda:
         dy_c = dy_btd.contiguous()
         x_c = x_bhtd.contiguous()
@@ -1576,6 +1725,7 @@ def _graded_out_64_bwd_op(
             N_VAULT=n_vault,
             N_ABELIAN=n_abelian,
             N_NA_BLOCKS=n_na_blocks,
+            NA_LANES=na_lanes,
             BLOCK_T=BLOCK_T,
         )
         return dx, dgl, dc
@@ -1590,9 +1740,15 @@ def _graded_out_64_bwd_op(
         dx[:, :n_vault] = dy[:, :n_vault]
     if n_vault < H:
         freq = inv_freq_f32.float()
-        phi_act = clock_f32[:, n_vault:].float().unsqueeze(-1) * freq.view(1, 1, 1, 32)
-        cos_act, sin_act = torch.cos(phi_act), torch.sin(phi_act)
+        ab_pairs = 30 - 2 * n_na_blocks
+        need_trig = (n_abelian > 0) or (h_na > 0 and ab_pairs > 0)
+        cos_act: Optional[torch.Tensor] = None
+        sin_act: Optional[torch.Tensor] = None
+        if need_trig:
+            phi_act = clock_f32[:, n_vault:].float().unsqueeze(-1) * freq.view(1, 1, 1, 32)
+            cos_act, sin_act = torch.cos(phi_act), torch.sin(phi_act)
         if n_abelian > 0:
+            assert cos_act is not None and sin_act is not None
             s_ab = slice(n_vault, h_na_start)
             c_ab, s_ab_sin = cos_act[:, :n_abelian], sin_act[:, :n_abelian]
             dx[:, s_ab] = apply_rotary(dy[:, s_ab], c_ab, -s_ab_sin)
@@ -1602,11 +1758,11 @@ def _graded_out_64_bwd_op(
                 * freq.view(1, 1, 1, 32)
             ).sum(dim=-1)
         if h_na > 0:
-            ab_pairs = 30 - 2 * n_na_blocks
             na_start = 2 * ab_pairs
             s_na = slice(h_na_start, H)
-            c_na, s_na_sin = cos_act[:, n_abelian:], sin_act[:, n_abelian:]
             if ab_pairs > 0:
+                assert cos_act is not None and sin_act is not None
+                c_na, s_na_sin = cos_act[:, n_abelian:], sin_act[:, n_abelian:]
                 dx[:, s_na, :, :na_start] = apply_rotary(
                     dy[:, s_na, :, :na_start], c_na[..., :ab_pairs], -s_na_sin[..., :ab_pairs]
                 )
@@ -1618,12 +1774,14 @@ def _graded_out_64_bwd_op(
                     )
                     * freq[:ab_pairs].view(1, 1, 1, -1)
                 ).sum(dim=-1)
-            dx[:, s_na, :, 60:64] = apply_rotary(dy[:, s_na, :, 60:64], c_na[..., 30:32], -s_na_sin[..., 30:32])
-            y_60 = apply_rotary(xf[:, s_na, :, 60:64], c_na[..., 30:32], s_na_sin[..., 30:32])
-            dc[:, s_na] += (
-                (dy[:, s_na, :, 61:64:2] * y_60[..., 0::2] - dy[:, s_na, :, 60:64:2] * y_60[..., 1::2])
-                * freq[30:32].view(1, 1, 1, -1)
-            ).sum(dim=-1)
+                dx[:, s_na, :, 60:64] = apply_rotary(dy[:, s_na, :, 60:64], c_na[..., 30:32], -s_na_sin[..., 30:32])
+                y_60 = apply_rotary(xf[:, s_na, :, 60:64], c_na[..., 30:32], s_na_sin[..., 30:32])
+                dc[:, s_na] += (
+                    (dy[:, s_na, :, 61:64:2] * y_60[..., 0::2] - dy[:, s_na, :, 60:64:2] * y_60[..., 1::2])
+                    * freq[30:32].view(1, 1, 1, -1)
+                ).sum(dim=-1)
+            else:
+                dx[:, s_na, :, 60:64] = dy[:, s_na, :, 60:64]
 
             gl_t = g_l_na.float().permute(0, 1, 3, 2, 4)
             x_na = xf[:, s_na, :, na_start:60].reshape(B, h_na, T, n_na_blocks, 4)
@@ -1687,7 +1845,7 @@ _graded_out_64_fwd_op.register_autograd(_graded_out_bwd, setup_context=_graded_o
 
 
 class GradedGaugeAttention124M(nn.Module):
-    """Drop-in `d_head = 64` Role-Split Graded Fiber Attention (`Vault NoPE + Paper-1 SO(2) + Zero-Base SO(3)+1`)."""
+    """Drop-in `d_head = 64` Role-Split Graded Fiber Attention (`Vault + Paper-1 SO(2) + Pure/Graded SO(3)+1` or Exact-Twin `SO(2)^30`)."""
 
     def __init__(
         self,
@@ -1700,12 +1858,17 @@ class GradedGaugeAttention124M(nn.Module):
         rope_base: float = 10000.0,
         clock_mode: str = "ema",  # "ema" | "linear"
         split_bf16: bool = True,
+        vault_lambda: float = 0.0,
+        cap_slow_na_lam: bool = False,
+        role3_mode: str = "so3",  # "so3" | "abelian_twin"
     ) -> None:
         super().__init__()
         assert d_model % n_heads == 0 and (d_model // n_heads) == 64
         assert clock_mode in ("ema", "linear")
+        assert role3_mode in ("so3", "abelian_twin")
         assert 0 <= n_vault and 0 <= n_abelian and (n_vault + n_abelian) < n_heads
-        assert 1 <= n_na_blocks <= 8  # Triton kernel uses power-of-2 lane width 8
+        assert 1 <= n_na_blocks <= 15
+        assert vault_lambda >= 0.0
         self.d_model = d_model
         self.n_heads = n_heads
         self.d_head = 64
@@ -1717,6 +1880,9 @@ class GradedGaugeAttention124M(nn.Module):
         self.clock_mode = clock_mode
         self.d_gate = d_gate_ema
         self.split_bf16 = bool(split_bf16)
+        self.vault_lambda = float(vault_lambda)
+        self.cap_slow_na_lam = bool(cap_slow_na_lam)
+        self.role3_mode = role3_mode
         self.max_gamma = 0.95
         self.vault_mscale = False
         self.vault_orig_max_len = 1024
@@ -1725,38 +1891,44 @@ class GradedGaugeAttention124M(nn.Module):
         self.qkv_compact = nn.Linear(d_model, 184 * n_heads, bias=False)
         self.o_proj = nn.Linear(d_model, d_model, bias=False)
 
-        # Pure zero-base SO(3)+1 axis-angle projection ONLY on the n_graded heads x n_na_blocks (e.g. 4 x 5 x 3 = 60!)
-        self.axis_proj = nn.Linear(d_model, self.n_graded * self.n_na_blocks * 3, bias=False)
-        nn.init.normal_(self.axis_proj.weight, mean=0.0, std=0.12 / math.sqrt(d_model))
+        # Role-3 zero-base generator projection:
+        #   - "so3":          n_graded x n_na_blocks x 3 (axis-angle in su(2), std = 0.12 / sqrt(d))
+        #   - "abelian_twin": n_graded x (2 * n_na_blocks) (per-plane SO(2) angles, std = 0.24 / sqrt(d) matching 2x conjugation scale)
+        if role3_mode == "so3":
+            self.axis_proj = nn.Linear(d_model, self.n_graded * self.n_na_blocks * 3, bias=False)
+            nn.init.normal_(self.axis_proj.weight, mean=0.0, std=0.12 / math.sqrt(d_model))
+        else:
+            self.axis_proj = nn.Linear(d_model, self.n_graded * (2 * self.n_na_blocks), bias=False)
+            nn.init.normal_(self.axis_proj.weight, mean=0.0, std=0.24 / math.sqrt(d_model))
 
         # Full log-spaced 32 rotary frequencies (preserved in fp32 across _apply!)
         inv_freq = 1.0 / (rope_base ** (torch.arange(0, 64, 2, dtype=torch.float32) / 64.0))
         self.register_buffer("inv_freq", inv_freq, persistent=False)
 
         # Clock generator ONLY on active heads (n_active = n_abelian + n_graded; zero EMA compute on Vault heads!)
-        # Active layout: [0 .. n_abelian-1] = Abelian SO(2), [n_abelian .. n_active-1] = Graded SO(2)+SO(3)
+        # Active layout: [0 .. n_abelian-1] = Abelian SO(2), [n_abelian .. n_active-1] = Role-3 Graded/Twin
         self.n_ab_zero_eps = min(2, n_abelian)  # First 2 Abelian heads have hard-zero eps=0 (exact G4 bandpass!)
-        self.n_na_zero_eps = min(1, self.n_graded)  # First Graded head has hard-zero eps=0 (exact filler pause!)
+        self.n_na_zero_eps = min(1, self.n_graded)  # First Role-3 head has hard-zero eps=0 (exact filler pause!)
         if clock_mode == "ema":
             self.u_proj = nn.Linear(d_model, self.n_active * d_gate_ema, bias=False)
-            # Descending gammas across each head group (slow semantic -> fast syntactic)
             g_ab = (
                 torch.linspace(self.max_gamma * 0.92, 0.18, steps=n_abelian)
                 if n_abelian > 1
                 else torch.tensor([0.70] * n_abelian)
             )
-            g_na = (
-                torch.linspace(self.max_gamma * 0.90, 0.20, steps=self.n_graded)
-                if self.n_graded > 1
-                else torch.tensor([0.65])
-            )
+            if self.cap_slow_na_lam and self.n_graded == 2:
+                g_na = torch.tensor([0.85, 0.25])
+            elif self.n_graded > 1:
+                g_na = torch.linspace(self.max_gamma * 0.90, 0.20, steps=self.n_graded)
+            else:
+                g_na = torch.tensor([0.65])
             init_gammas = torch.cat([g_ab, g_na], dim=0)
             sc = (init_gammas / self.max_gamma).clamp(1e-3, 1.0 - 1e-3)
             self.gamma_logit = nn.Parameter(torch.log(sc / (1.0 - sc)))
             target_k = math.atanh(0.65)
             self.alpha = nn.Parameter(torch.full((self.n_active,), math.log(math.exp(target_k) - 1.0)))
 
-            # Learnable floors for non-zero-eps Abelian heads + non-zero-eps Graded heads
+            # Learnable floors for non-zero-eps Abelian heads + non-zero-eps Role-3 heads
             n_ab_fl = n_abelian - self.n_ab_zero_eps
             n_na_fl = self.n_graded - self.n_na_zero_eps
             if n_ab_fl > 0:
@@ -1765,7 +1937,12 @@ class GradedGaugeAttention124M(nn.Module):
             else:
                 self.register_parameter("eps_ab_logit", None)
             if n_na_fl > 0:
-                init_na = torch.tensor([0.10, 0.40, 0.85]) if n_na_fl == 3 else torch.linspace(0.10, 0.85, steps=n_na_fl)
+                if self.cap_slow_na_lam and n_na_fl == 1:
+                    init_na = torch.tensor([0.65])
+                elif n_na_fl == 3:
+                    init_na = torch.tensor([0.10, 0.40, 0.85])
+                else:
+                    init_na = torch.linspace(0.10, 0.85, steps=n_na_fl)
                 self.eps_na_logit: Optional[nn.Parameter] = nn.Parameter(torch.log(init_na / (1.0 - init_na)))
             else:
                 self.register_parameter("eps_na_logit", None)
@@ -1776,11 +1953,12 @@ class GradedGaugeAttention124M(nn.Module):
                 if n_abelian == 5
                 else torch.linspace(-3.5, 2.0, steps=max(1, n_abelian))[:n_abelian]
             )
-            b_na = (
-                torch.tensor([-2.5, -0.5, 0.6, 1.8])
-                if self.n_graded == 4
-                else torch.linspace(-2.5, 1.8, steps=self.n_graded)
-            )
+            if self.cap_slow_na_lam and self.n_graded == 2:
+                b_na = torch.tensor([-2.2, 1.4])
+            elif self.n_graded == 4:
+                b_na = torch.tensor([-2.5, -0.5, 0.6, 1.8])
+            else:
+                b_na = torch.linspace(-2.5, 1.8, steps=self.n_graded)
             nn.init.normal_(self.u_proj.weight, mean=0.0, std=0.02)
             with torch.no_grad():
                 self.u_proj.bias.copy_(torch.cat([b_ab, b_na], dim=0))
@@ -1789,19 +1967,32 @@ class GradedGaugeAttention124M(nn.Module):
             self.register_parameter("eps_ab_logit", None)
             self.register_parameter("eps_na_logit", None)
 
-        # Helical damping rates for active heads (vault heads have exact lambda = 0)
+        # Helical damping rates for active heads (Vault uses constant `vault_lambda`, zero grad)
         l_ab = (
             torch.logspace(math.log10(0.0008), math.log10(0.055), steps=n_abelian)
             if n_abelian > 1
             else torch.tensor([0.005] * n_abelian)
         )
-        l_na = (
-            torch.logspace(math.log10(0.0005), math.log10(0.045), steps=self.n_graded)
-            if self.n_graded > 1
-            else torch.tensor([0.002])
-        )
-        init_lams = torch.cat([l_ab, l_na], dim=0)
-        self.spiral_eta = nn.Parameter(torch.log(torch.expm1(init_lams)))
+        eta_ab = torch.log(torch.expm1(l_ab))
+        if self.cap_slow_na_lam:
+            # First Role-3 head capped to `0.002 * sigmoid(eta)`, initialized to `0.0005` (p=0.25 -> logit=-log(3))
+            eta_na_slow = torch.tensor([math.log(0.0005 / (0.002 - 0.0005))], dtype=torch.float32)
+            if self.n_graded == 1:
+                eta_na = eta_na_slow
+            elif self.n_graded == 2:
+                eta_na = torch.cat([eta_na_slow, torch.log(torch.expm1(torch.tensor([0.025])))], dim=0)
+            else:
+                l_rest = torch.logspace(math.log10(0.005), math.log10(0.045), steps=self.n_graded - 1)
+                eta_na = torch.cat([eta_na_slow, torch.log(torch.expm1(l_rest))], dim=0)
+            self.spiral_eta = nn.Parameter(torch.cat([eta_ab, eta_na], dim=0))
+        else:
+            l_na = (
+                torch.logspace(math.log10(0.0005), math.log10(0.045), steps=self.n_graded)
+                if self.n_graded > 1
+                else torch.tensor([0.002])
+            )
+            init_lams = torch.cat([l_ab, l_na], dim=0)
+            self.spiral_eta = nn.Parameter(torch.log(torch.expm1(init_lams)))
 
     def _apply(self, fn: Any, recurse: bool = True) -> Any:
         # Preserve full 23-bit fp32 precision for inv_freq and clock/damping params & grads across bf16/fp16 downcasts
@@ -1846,10 +2037,14 @@ class GradedGaugeAttention124M(nn.Module):
         return self.max_gamma * torch.sigmoid(self.gamma_logit.float())
 
     def get_lambdas_full(self) -> torch.Tensor:
-        """Return `(H,)` fp32 damping rates with exact `0.0` on pure NoPE vault heads."""
+        """Return `(H,)` fp32 damping rates (`vault_lambda` on Vault heads, optional `<= 0.002` cap on slow Role-3 head)."""
         l_act = F.softplus(self.spiral_eta.float())
+        if self.cap_slow_na_lam and self.n_graded > 0:
+            l_slow = 0.002 * torch.sigmoid(self.spiral_eta.float()[self.n_abelian : self.n_abelian + 1])
+            l_act = torch.cat([l_act[: self.n_abelian], l_slow, l_act[self.n_abelian + 1 :]], dim=0)
         if self.n_vault > 0:
-            return torch.cat([torch.zeros(self.n_vault, device=l_act.device, dtype=torch.float32), l_act], dim=0)
+            l_v = torch.full((self.n_vault,), self.vault_lambda, device=l_act.device, dtype=torch.float32)
+            return torch.cat([l_v, l_act], dim=0)
         return l_act
 
     def _get_eps_active(self) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -1878,15 +2073,16 @@ class GradedGaugeAttention124M(nn.Module):
         self, x: torch.Tensor, prev_ema: Optional[torch.Tensor] = None
     ) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
         """Return `(g_clk_full, g_na_spin, last_ema)`:
-        - `g_clk_full`: `(B, H, T)` fp32 step increments for Abelian rotary + Dekker fog (`0` on Vault heads).
-        - `g_na_spin`: `(B, H_graded, T)` fp32 step gates driving the zero-base `SO(3)+1` Lie generators.
+        - `g_clk_full`: `(B, H, T)` fp32 step increments for Abelian rotary + Dekker fog (`1.0` on Vault if `vault_lambda > 0`, else `0.0`).
+        - `g_na_spin`: `(B, H_graded, T)` fp32 step gates driving Role-3 zero-base generators.
         """
         B, T, _ = x.shape
         H_act = self.n_active
+        vault_step_val = 1.0 if self.vault_lambda > 0.0 else 0.0
         if self.clock_mode == "linear":
             g_act = torch.sigmoid(self.u_proj(x).transpose(1, 2).float())  # (B, H_act, T)
             if self.n_vault > 0:
-                z = torch.zeros((B, self.n_vault, T), device=x.device, dtype=torch.float32)
+                z = torch.full((B, self.n_vault, T), vault_step_val, device=x.device, dtype=torch.float32)
                 g_clk_full = torch.cat([z, g_act], dim=1)
             else:
                 g_clk_full = g_act
@@ -1927,7 +2123,7 @@ class GradedGaugeAttention124M(nn.Module):
 
         parts = []
         if self.n_vault > 0:
-            parts.append(torch.zeros((B, self.n_vault, T), device=x.device, dtype=torch.float32))
+            parts.append(torch.full((B, self.n_vault, T), vault_step_val, device=x.device, dtype=torch.float32))
         if self.n_abelian > 0:
             parts.append(g_ab)
         parts.append(g_na_fog)
@@ -1935,7 +2131,7 @@ class GradedGaugeAttention124M(nn.Module):
         return g_clk_full, g_na_spin, last_ema
 
     def _compute_omega_na(self, x: torch.Tensor, g_na_spin: torch.Tensor) -> torch.Tensor:
-        """Pure zero-base Lie increments `(B, H_graded, N_NA_BLOCKS, T, 3)` in fp32."""
+        """Pure zero-base Lie increments `(B, H_graded, N_NA_BLOCKS, T, 3)` in fp32 (`role3_mode == 'so3'`)."""
         B, T, _ = x.shape
         a_na = (
             self.axis_proj(x)
@@ -1944,6 +2140,134 @@ class GradedGaugeAttention124M(nn.Module):
             .permute(0, 2, 3, 1, 4)
         )
         return g_na_spin.unsqueeze(2).unsqueeze(-1) * a_na
+
+    def _compute_dphi_twin(self, x: torch.Tensor, g_na_spin: torch.Tensor) -> torch.Tensor:
+        """Zero-base per-plane Abelian `SO(2)` angle increments `(B, H_graded, T, 2 * N_NA_BLOCKS)` in fp32."""
+        B, T, _ = x.shape
+        n_planes = 2 * self.n_na_blocks
+        a_ab = self.axis_proj(x).float().view(B, T, self.n_graded, n_planes).transpose(1, 2)
+        return g_na_spin.unsqueeze(-1) * a_ab
+
+    def _abelian_twin_qkv_60_4(
+        self,
+        qkv: torch.Tensor,
+        phi_twin: torch.Tensor,
+        clock: torch.Tensor,
+        lambdas_full: torch.Tensor,
+        eff_split: bool,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Exact `torch.compile`-fusable QKV + Dekker 60+4 assembly for `role3_mode == 'abelian_twin'`."""
+        q_in = qkv[..., :60].transpose(1, 2).float()
+        k_in = qkv[..., 60:120].transpose(1, 2).float()
+        v_in = qkv[..., 120:184].transpose(1, 2).float()
+        H = self.n_heads
+        nv, na = self.n_vault, self.n_abelian
+        h_na_start = nv + na
+
+        def _dekker_coords(c_sub: torch.Tensor, lam_sub: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+            z_full = (lam_sub.view(1, -1, 1) * c_sub) * Z_SCALE_64
+            if eff_split:
+                z_hi_v = z_full.to(torch.bfloat16).float()
+                z_lo_v = (z_full - z_hi_v).to(torch.bfloat16).float()
+                z_hi = z_full + (z_hi_v - z_full).detach()
+                z_lo = z_lo_v.detach()
+            else:
+                z_hi = z_full
+                z_lo = torch.zeros_like(z_full)
+            s_t = torch.full_like(z_hi, S_BF16_64)
+            return torch.stack([-z_hi, s_t, -z_lo, s_t], dim=-1), torch.stack([s_t, z_hi, s_t, z_lo], dim=-1)
+
+        qs: List[torch.Tensor] = []
+        ks: List[torch.Tensor] = []
+        vs: List[torch.Tensor] = []
+
+        # Role 1: Vault
+        if nv > 0:
+            qv = q_in[:, :nv] * Q_SCALE_60_TO_64
+            kv = k_in[:, :nv]
+            if self.vault_lambda > 0.0:
+                q_dec_v, k_dec_v = _dekker_coords(clock[:, :nv].float(), lambdas_full[:nv].float())
+            else:
+                z4 = torch.zeros((*qv.shape[:3], 4), device=qv.device, dtype=torch.float32)
+                q_dec_v, k_dec_v = z4, z4
+            qs.append(torch.cat([qv, q_dec_v], dim=-1))
+            ks.append(torch.cat([kv, k_dec_v], dim=-1))
+            vs.append(v_in[:, :nv])
+
+        # Role 2: Pure Paper-1 Abelian SO(2) + 60+4 Dekker
+        if na > 0:
+            s_ab = slice(nv, h_na_start)
+            phi_ab = clock[:, s_ab].float().unsqueeze(-1) * self.inv_freq.float().view(1, 1, 1, 32)
+            c_ab, s_ab_sin = torch.cos(phi_ab), torch.sin(phi_ab)
+            q_dec_ab, k_dec_ab = _dekker_coords(clock[:, s_ab].float(), lambdas_full[s_ab].float())
+            qs.append(torch.cat([apply_rotary(q_in[:, s_ab], c_ab[..., :30], s_ab_sin[..., :30]) * Q_SCALE_60_TO_64, q_dec_ab], dim=-1))
+            ks.append(torch.cat([apply_rotary(k_in[:, s_ab], c_ab[..., :30], s_ab_sin[..., :30]), k_dec_ab], dim=-1))
+            vs.append(apply_rotary(v_in[:, s_ab], c_ab, -s_ab_sin))
+
+        # Role 3: Zero-Base Per-Plane Abelian SO(2)^(2*n_na_blocks) + 60+4 Dekker
+        s_na = slice(h_na_start, H)
+        ab_pairs = 30 - 2 * self.n_na_blocks
+        na_start = 2 * ab_pairs
+        c_tw, s_tw = torch.cos(phi_twin), torch.sin(phi_twin)
+        q_dec_na, k_dec_na = _dekker_coords(clock[:, s_na].float(), lambdas_full[s_na].float())
+        q_tw = apply_rotary(q_in[:, s_na, :, na_start:60], c_tw, s_tw) * Q_SCALE_60_TO_64
+        k_tw = apply_rotary(k_in[:, s_na, :, na_start:60], c_tw, s_tw)
+        v_tw = apply_rotary(v_in[:, s_na, :, na_start:60], c_tw, -s_tw)
+        if ab_pairs > 0:
+            phi_r3 = clock[:, s_na].float().unsqueeze(-1) * self.inv_freq.float().view(1, 1, 1, 32)
+            c_r3, s_r3 = torch.cos(phi_r3), torch.sin(phi_r3)
+            q_pre = apply_rotary(q_in[:, s_na, :, :na_start], c_r3[..., :ab_pairs], s_r3[..., :ab_pairs]) * Q_SCALE_60_TO_64
+            k_pre = apply_rotary(k_in[:, s_na, :, :na_start], c_r3[..., :ab_pairs], s_r3[..., :ab_pairs])
+            v_pre = apply_rotary(v_in[:, s_na, :, :na_start], c_r3[..., :ab_pairs], -s_r3[..., :ab_pairs])
+            v_tl = apply_rotary(v_in[:, s_na, :, 60:64], c_r3[..., 30:32], -s_r3[..., 30:32])
+            qs.append(torch.cat([q_pre, q_tw, q_dec_na], dim=-1))
+            ks.append(torch.cat([k_pre, k_tw, k_dec_na], dim=-1))
+            vs.append(torch.cat([v_pre, v_tw, v_tl], dim=-1))
+        else:
+            qs.append(torch.cat([q_tw, q_dec_na], dim=-1))
+            ks.append(torch.cat([k_tw, k_dec_na], dim=-1))
+            vs.append(torch.cat([v_tw, v_in[:, s_na, :, 60:64]], dim=-1))
+
+        return (
+            torch.cat(qs, dim=1).to(qkv.dtype).contiguous(),
+            torch.cat(ks, dim=1).to(qkv.dtype).contiguous(),
+            torch.cat(vs, dim=1).to(qkv.dtype).contiguous(),
+        )
+
+    def _abelian_twin_out_64(
+        self,
+        attn_out: torch.Tensor,
+        phi_twin: torch.Tensor,
+        clock: torch.Tensor,
+    ) -> torch.Tensor:
+        """Exact `torch.compile`-fusable output un-rotation for `role3_mode == 'abelian_twin'`."""
+        B, H, T, _ = attn_out.shape
+        xf = attn_out.float()
+        nv, na = self.n_vault, self.n_abelian
+        h_na_start = nv + na
+        ys: List[torch.Tensor] = []
+
+        if nv > 0:
+            ys.append(xf[:, :nv])
+        if na > 0:
+            s_ab = slice(nv, h_na_start)
+            phi_ab = clock[:, s_ab].float().unsqueeze(-1) * self.inv_freq.float().view(1, 1, 1, 32)
+            ys.append(apply_rotary(xf[:, s_ab], torch.cos(phi_ab), torch.sin(phi_ab)))
+
+        s_na = slice(h_na_start, H)
+        ab_pairs = 30 - 2 * self.n_na_blocks
+        na_start = 2 * ab_pairs
+        y_tw = apply_rotary(xf[:, s_na, :, na_start:60], torch.cos(phi_twin), torch.sin(phi_twin))
+        if ab_pairs > 0:
+            phi_r3 = clock[:, s_na].float().unsqueeze(-1) * self.inv_freq.float().view(1, 1, 1, 32)
+            c_r3, s_r3 = torch.cos(phi_r3), torch.sin(phi_r3)
+            y_pre = apply_rotary(xf[:, s_na, :, :na_start], c_r3[..., :ab_pairs], s_r3[..., :ab_pairs])
+            y_tl = apply_rotary(xf[:, s_na, :, 60:64], c_r3[..., 30:32], s_r3[..., 30:32])
+            ys.append(torch.cat([y_pre, y_tw, y_tl], dim=-1))
+        else:
+            ys.append(torch.cat([y_tw, xf[:, s_na, :, 60:64]], dim=-1))
+
+        return torch.cat(ys, dim=1).transpose(1, 2).contiguous().view(B, T, H * 64).to(attn_out.dtype)
 
     def _apply_vault_mscale(self, q_64: torch.Tensor, start_pos: int) -> torch.Tensor:
         if not self.vault_mscale or self.n_vault <= 0:
@@ -1968,47 +2292,72 @@ class GradedGaugeAttention124M(nn.Module):
 
         g_clk_full, g_na_spin, _ = self._compute_clocks(x, prev_ema=None)
         clock = torch.cumsum(g_clk_full, dim=-1)  # (B, H, T) fp32
-
-        omega_na = self._compute_omega_na(x, g_na_spin)  # (B, H_graded, N_NA_BLOCKS, T, 3)
-        g_l_na = fast_cayley_quat_scan(omega_na)         # (B, H_graded, N_NA_BLOCKS, T, 4)
-
         eff_split = bool(self.split_bf16 and qkv.dtype == torch.bfloat16)
-        q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
-            qkv,
-            g_l_na,
-            clock,
-            self.get_lambdas_full(),
-            self.inv_freq,
-            self.n_vault,
-            self.n_abelian,
-            self.n_na_blocks,
-            eff_split,
-        )
+        vault_dekker = self.vault_lambda > 0.0
+
+        if self.role3_mode == "so3":
+            omega_na = self._compute_omega_na(x, g_na_spin)  # (B, H_graded, N_NA_BLOCKS, T, 3)
+            g_l_na = fast_cayley_quat_scan(omega_na)         # (B, H_graded, N_NA_BLOCKS, T, 4)
+            q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
+                qkv,
+                g_l_na,
+                clock,
+                self.get_lambdas_full(),
+                self.inv_freq,
+                self.n_vault,
+                self.n_abelian,
+                self.n_na_blocks,
+                eff_split,
+                vault_dekker,
+            )
+            if self.vault_mscale:
+                q_64 = self._apply_vault_mscale(q_64, start_pos=0)
+            attn_out = F.scaled_dot_product_attention(q_64, k_64, v_64, is_causal=True)
+            out_btd = _graded_out_64_fwd_op(
+                attn_out,
+                g_l_na,
+                clock,
+                self.inv_freq,
+                self.n_vault,
+                self.n_abelian,
+                self.n_na_blocks,
+            )
+            diag: Optional[Dict[str, torch.Tensor]] = None
+            if return_diagnostics:
+                n_slow = max(1, self.n_graded // 2)
+                diag = {
+                    "g": g_clk_full[:, self.n_vault :].detach(),
+                    "g_clk": g_clk_full.detach(),
+                    "g_na_spin": g_na_spin.detach(),
+                    "clock": clock.detach(),
+                    "i_axis_mag": omega_na[..., 0].abs().mean().detach(),
+                    "jk_nonabelian_mag": omega_na[..., 1:3].abs().mean().detach(),
+                    "i_slow_mag": omega_na[:, :n_slow, :, :, 0].abs().mean().detach(),
+                    "jk_slow_mag": omega_na[:, :n_slow, :, :, 1:3].abs().mean().detach(),
+                }
+            return self.o_proj(out_btd), diag
+
+        # Exact-Twin Abelian Control (`role3_mode == "abelian_twin"`)
+        dphi_twin = self._compute_dphi_twin(x, g_na_spin)  # (B, H_graded, T, 2 * N_NA_BLOCKS)
+        phi_twin = torch.cumsum(dphi_twin, dim=2)
+        q_64, k_64, v_64 = self._abelian_twin_qkv_60_4(qkv, phi_twin, clock, self.get_lambdas_full(), eff_split)
         if self.vault_mscale:
             q_64 = self._apply_vault_mscale(q_64, start_pos=0)
         attn_out = F.scaled_dot_product_attention(q_64, k_64, v_64, is_causal=True)
-        out_btd = _graded_out_64_fwd_op(
-            attn_out,
-            g_l_na,
-            clock,
-            self.inv_freq,
-            self.n_vault,
-            self.n_abelian,
-            self.n_na_blocks,
-        )
-
-        diag: Optional[Dict[str, torch.Tensor]] = None
+        out_btd = self._abelian_twin_out_64(attn_out, phi_twin, clock)
+        diag = None
         if return_diagnostics:
             n_slow = max(1, self.n_graded // 2)
+            zero_s = torch.zeros((), device=x.device, dtype=torch.float32)
             diag = {
                 "g": g_clk_full[:, self.n_vault :].detach(),
                 "g_clk": g_clk_full.detach(),
                 "g_na_spin": g_na_spin.detach(),
                 "clock": clock.detach(),
-                "i_axis_mag": omega_na[..., 0].abs().mean().detach(),
-                "jk_nonabelian_mag": omega_na[..., 1:3].abs().mean().detach(),
-                "i_slow_mag": omega_na[:, :n_slow, :, :, 0].abs().mean().detach(),
-                "jk_slow_mag": omega_na[:, :n_slow, :, :, 1:3].abs().mean().detach(),
+                "i_axis_mag": dphi_twin.abs().mean().detach(),
+                "jk_nonabelian_mag": zero_s,
+                "i_slow_mag": dphi_twin[:, :n_slow].abs().mean().detach(),
+                "jk_slow_mag": zero_s,
             }
         return self.o_proj(out_btd), diag
 
@@ -2050,29 +2399,40 @@ class GradedGaugeAttention124M(nn.Module):
             ema_state.copy_(new_ema)
         cum_clock.copy_(clock_step[:, :, -1])
 
-        omega_na = self._compute_omega_na(x, g_na_spin)  # (B, H_graded, N_NA_BLOCKS, T, 3)
-        if start_pos == 0:
-            g_l_na = fast_cayley_quat_scan(omega_na)
-        elif T == 1:
-            u_step = quat_cayley2(omega_na[:, :, :, 0])
-            g_l_na = quat_normalize(quat_mul(u_step, gl_state)).unsqueeze(3)
-        else:
-            p_l = fast_cayley_quat_scan(omega_na)
-            g_l_na = quat_normalize(quat_mul(p_l, gl_state.unsqueeze(3)))
-        gl_state.copy_(g_l_na[:, :, :, -1])
-
         eff_split = bool(self.split_bf16 and qkv.dtype == torch.bfloat16)
-        q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
-            qkv,
-            g_l_na,
-            clock_step,
-            self.get_lambdas_full(),
-            self.inv_freq,
-            self.n_vault,
-            self.n_abelian,
-            self.n_na_blocks,
-            eff_split,
-        )
+        vault_dekker = self.vault_lambda > 0.0
+
+        if self.role3_mode == "so3":
+            omega_na = self._compute_omega_na(x, g_na_spin)  # (B, H_graded, N_NA_BLOCKS, T, 3)
+            if start_pos == 0:
+                g_l_na = fast_cayley_quat_scan(omega_na)
+            elif T == 1:
+                u_step = quat_cayley2(omega_na[:, :, :, 0])
+                g_l_na = quat_normalize(quat_mul(u_step, gl_state)).unsqueeze(3)
+            else:
+                p_l = fast_cayley_quat_scan(omega_na)
+                g_l_na = quat_normalize(quat_mul(p_l, gl_state.unsqueeze(3)))
+            gl_state.copy_(g_l_na[:, :, :, -1])
+
+            q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
+                qkv,
+                g_l_na,
+                clock_step,
+                self.get_lambdas_full(),
+                self.inv_freq,
+                self.n_vault,
+                self.n_abelian,
+                self.n_na_blocks,
+                eff_split,
+                vault_dekker,
+            )
+        else:
+            dphi_twin = self._compute_dphi_twin(x, g_na_spin)  # (B, H_graded, T, 2 * N_NA_BLOCKS)
+            phi_inc = torch.cumsum(dphi_twin, dim=2)
+            phi_twin = phi_inc if start_pos == 0 else (gl_state.unsqueeze(2) + phi_inc)
+            gl_state.copy_(phi_twin[:, :, -1, :])
+            q_64, k_64, v_64 = self._abelian_twin_qkv_60_4(qkv, phi_twin, clock_step, self.get_lambdas_full(), eff_split)
+
         k_cache[:, :, start_pos:end_pos, :] = k_64
         v_cache[:, :, start_pos:end_pos, :] = v_64
 
@@ -2098,33 +2458,40 @@ class GradedGaugeAttention124M(nn.Module):
                 is_causal=False,
             )
 
-        out_btd = _graded_out_64_fwd_op(
-            attn_out,
-            g_l_na,
-            clock_step,
-            self.inv_freq,
-            self.n_vault,
-            self.n_abelian,
-            self.n_na_blocks,
-        )
+        if self.role3_mode == "so3":
+            out_btd = _graded_out_64_fwd_op(
+                attn_out,
+                g_l_na,
+                clock_step,
+                self.inv_freq,
+                self.n_vault,
+                self.n_abelian,
+                self.n_na_blocks,
+            )
+        else:
+            out_btd = self._abelian_twin_out_64(attn_out, phi_twin, clock_step)
         return self.o_proj(out_btd)
 
 
 # ---------------------------------------------------------------------------
-# 4. Full 12-Layer / 124M GPT-2 BPE Backbone (`GradedGaugeBPETransformer124M`)
+# 4. Full 12-Layer / 124M GPT-2 BPE Backbones (`GradedGaugeBPETransformer124M` & `StandardRoPEBPETransformer124M`)
 # ---------------------------------------------------------------------------
 
 
 VALID_124M_GRADED_ARMS = (
     "graded_so2_so3_dekker_60_4",
     "split_graded_so2_so3_dekker_60_4",
+    "split_pure_so3_dekker_60_4",
+    "split_abelian_twin_dekker_60_4",
 )
+
+STANDARD_ROPE_124M_ARM = "standard_rope_124m"
 
 
 def _resolve_graded_clock_mode(arm: str, layer_idx: int) -> str:
     if arm == "graded_so2_so3_dekker_60_4":
         return "ema"
-    if arm == "split_graded_so2_so3_dekker_60_4":
+    if arm in ("split_graded_so2_so3_dekker_60_4", "split_pure_so3_dekker_60_4", "split_abelian_twin_dekker_60_4"):
         return "ema" if layer_idx < 2 else "linear"
     raise ValueError(f"Unknown 124M graded arm {arm!r}; expected one of {VALID_124M_GRADED_ARMS}")
 
@@ -2141,6 +2508,9 @@ class GradedGaugeBPEBlock(nn.Module):
         d_gate_ema: int,
         rope_base: float,
         clock_mode: str,
+        vault_lambda: float = 0.0,
+        cap_slow_na_lam: bool = False,
+        role3_mode: str = "so3",
     ) -> None:
         super().__init__()
         self.norm1 = BPERMSNorm(d_model)
@@ -2153,6 +2523,9 @@ class GradedGaugeBPEBlock(nn.Module):
             d_gate_ema=d_gate_ema,
             rope_base=rope_base,
             clock_mode=clock_mode,
+            vault_lambda=vault_lambda,
+            cap_slow_na_lam=cap_slow_na_lam,
+            role3_mode=role3_mode,
         )
         self.norm2 = BPERMSNorm(d_model)
         self.mlp = nn.Sequential(
@@ -2172,7 +2545,7 @@ class GradedGaugeBPEBlock(nn.Module):
 
 @dataclass
 class GradedGauge124MConfig:
-    """Exact Paper-1 124M GPT-2 BPE config (`123,587,904` baseline params) with Role-Split Graded Fiber."""
+    """Exact Paper-1 124M GPT-2 BPE config (`123,587,328` baseline params) with Role-Split Graded/Pure-SO(3) Fiber."""
 
     vocab_size: int = 50304
     d_model: int = 768
@@ -2185,13 +2558,55 @@ class GradedGauge124MConfig:
     d_gate_ema: int = 32
     rope_base: float = 10000.0
     param_match: bool = True
+    vault_lambda: float = 0.0
+    cap_slow_na_lam: bool = False
+    role3_mode: str = "so3"
+
+
+def default_cfg_for_graded_arm(arm: str) -> GradedGauge124MConfig:
+    """Canonical preregistered config for each 124M graded/Layout-C arm."""
+    if arm in ("graded_so2_so3_dekker_60_4", "split_graded_so2_so3_dekker_60_4"):
+        return GradedGauge124MConfig(
+            n_vault=3,
+            n_abelian=5,
+            n_na_blocks=5,
+            vault_lambda=0.0,
+            cap_slow_na_lam=False,
+            role3_mode="so3",
+        )
+    if arm == "split_pure_so3_dekker_60_4":
+        return GradedGauge124MConfig(
+            n_vault=2,
+            n_abelian=8,
+            n_na_blocks=15,
+            vault_lambda=5e-4,
+            cap_slow_na_lam=True,
+            role3_mode="so3",
+        )
+    if arm == "split_abelian_twin_dekker_60_4":
+        return GradedGauge124MConfig(
+            n_vault=2,
+            n_abelian=8,
+            n_na_blocks=15,
+            vault_lambda=5e-4,
+            cap_slow_na_lam=True,
+            role3_mode="abelian_twin",
+        )
+    raise ValueError(f"Unknown 124M graded arm {arm!r}; expected one of {VALID_124M_GRADED_ARMS}")
+
+
+def _resolve_role3_mode(cfg: GradedGauge124MConfig, arm: str) -> str:
+    if arm == "split_abelian_twin_dekker_60_4":
+        return "abelian_twin"
+    return cfg.role3_mode
 
 
 def compute_graded_124m_matched_dff(cfg: GradedGauge124MConfig, arm: str) -> int:
-    """Match Paper 1 `standard_rope` (`123,587,904` params) within < 0.02% (never exceeding baseline)."""
+    """Match Paper 1 `standard_rope` (`123,587,328` params) within < 0.02% (never exceeding baseline)."""
     if not cfg.param_match:
         return cfg.base_d_ff
     p_std_attn = 4 * cfg.d_model * cfg.d_model
+    role3_mode = _resolve_role3_mode(cfg, arm)
     total_delta = 0
     for li in range(cfg.n_layers):
         cmode = _resolve_graded_clock_mode(arm, li)
@@ -2207,20 +2622,26 @@ def compute_graded_124m_matched_dff(cfg: GradedGauge124MConfig, arm: str) -> int
                     d_gate_ema=cfg.d_gate_ema,
                     rope_base=cfg.rope_base,
                     clock_mode=cmode,
+                    vault_lambda=cfg.vault_lambda,
+                    cap_slow_na_lam=cfg.cap_slow_na_lam,
+                    role3_mode=role3_mode,
                 ).parameters()
             )
         total_delta += p_arm - p_std_attn
-    dff = int(cfg.base_d_ff - total_delta / float(cfg.n_layers * 2 * cfg.d_model))
+    dff = int(math.floor(cfg.base_d_ff - total_delta / float(cfg.n_layers * 2 * cfg.d_model)))
     if dff % 2 == 1:
         dff -= 1
     return max(64, dff)
 
 
 class GradedGaugeBPETransformer124M(nn.Module):
-    """12-Layer / 124M GPT-2 BPE Transformer with Role-Split Graded Fiber (`20` quat chains/layer)."""
+    """12-Layer / 124M GPT-2 BPE Transformer with Role-Split Graded/Pure-SO(3) Fiber or Exact-Twin Abelian Control."""
 
     def __init__(self, cfg: GradedGauge124MConfig, arm: str = "split_graded_so2_so3_dekker_60_4") -> None:
         super().__init__()
+        eff_role3 = _resolve_role3_mode(cfg, arm)
+        if cfg.role3_mode != eff_role3:
+            cfg = GradedGauge124MConfig(**{**cfg.__dict__, "role3_mode": eff_role3})
         self.cfg = cfg
         self.arm = arm
         self.d_ff = compute_graded_124m_matched_dff(cfg, arm)
@@ -2238,6 +2659,9 @@ class GradedGaugeBPETransformer124M(nn.Module):
                     d_gate_ema=cfg.d_gate_ema,
                     rope_base=cfg.rope_base,
                     clock_mode=_resolve_graded_clock_mode(arm, li),
+                    vault_lambda=cfg.vault_lambda,
+                    cap_slow_na_lam=cfg.cap_slow_na_lam,
+                    role3_mode=eff_role3,
                 )
                 for li in range(cfg.n_layers)
             ]
@@ -2247,10 +2671,11 @@ class GradedGaugeBPETransformer124M(nn.Module):
         self.lm_head.weight = self.tok_emb.weight  # Weight-tied embeddings (Paper-1 parity)
 
         self.apply(self._init_weights)
+        axis_std = (0.24 if eff_role3 == "abelian_twin" else 0.12) / math.sqrt(cfg.d_model)
         for blk in self.blocks:
             nn.init.normal_(blk.attn.o_proj.weight, mean=0.0, std=0.02 / math.sqrt(2.0 * cfg.n_layers))
             nn.init.normal_(blk.mlp[2].weight, mean=0.0, std=0.02 / math.sqrt(2.0 * cfg.n_layers))
-            nn.init.normal_(blk.attn.axis_proj.weight, mean=0.0, std=0.12 / math.sqrt(cfg.d_model))
+            nn.init.normal_(blk.attn.axis_proj.weight, mean=0.0, std=axis_std)
             if blk.attn.clock_mode == "linear":
                 nn.init.normal_(blk.attn.u_proj.weight, mean=0.0, std=0.02)
 
@@ -2286,6 +2711,7 @@ class GradedGaugeBPETransformer124M(nn.Module):
         H_act = H - self.cfg.n_vault
         H_gr = H - self.cfg.n_vault - self.cfg.n_abelian
         n_na_b = self.cfg.n_na_blocks
+        is_twin = self.cfg.role3_mode == "abelian_twin"
         k_caches, v_caches, ema_states, cum_clocks, gl_states = [], [], [], [], []
         for blk in self.blocks:
             k_caches.append(torch.zeros((batch_size, H, max_seq_len, 64), device=device, dtype=dtype))
@@ -2296,8 +2722,11 @@ class GradedGaugeBPETransformer124M(nn.Module):
                 else None
             )
             cum_clocks.append(torch.zeros((batch_size, H), device=device, dtype=torch.float32))
-            gl = torch.zeros((batch_size, H_gr, n_na_b, 4), device=device, dtype=torch.float32)
-            gl[..., 0] = 1.0
+            if is_twin:
+                gl = torch.zeros((batch_size, H_gr, 2 * n_na_b), device=device, dtype=torch.float32)
+            else:
+                gl = torch.zeros((batch_size, H_gr, n_na_b, 4), device=device, dtype=torch.float32)
+                gl[..., 0] = 1.0
             gl_states.append(gl)
         return {
             "k": k_caches,
@@ -2360,6 +2789,243 @@ class GradedGaugeBPETransformer124M(nn.Module):
                 ema_state=cache["ema"][li],
                 cum_clock=cache["clock"][li],
                 gl_state=cache["gl"][li],
+            )
+            x = x + a_out
+            x = x + blk.mlp(blk.norm2(x))
+        cache["pos"] = end_pos
+        x = self.final_norm(x)
+        return self.lm_head(x) if return_all_logits else self.lm_head(x[:, -1:, :])
+
+
+@dataclass
+class StandardRoPE124MConfig:
+    """Exact Paper-1 124M standard RoPE baseline (`123,587,328` params, `d_ff = 3072`)."""
+
+    vocab_size: int = 50304
+    d_model: int = 768
+    n_heads: int = 12
+    n_layers: int = 12
+    d_ff: int = 3072
+    rope_base: float = 10000.0
+
+
+class StandardRoPEAttention124M(nn.Module):
+    def __init__(self, d_model: int = 768, n_heads: int = 12, rope_base: float = 10000.0) -> None:
+        super().__init__()
+        assert d_model % n_heads == 0 and (d_model // n_heads) % 2 == 0
+        self.d_model = d_model
+        self.n_heads = n_heads
+        self.d_head = d_model // n_heads
+        self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)
+        self.o_proj = nn.Linear(d_model, d_model, bias=False)
+        inv_freq = 1.0 / (rope_base ** (torch.arange(0, self.d_head, 2, dtype=torch.float32) / self.d_head))
+        self.register_buffer("inv_freq", inv_freq, persistent=False)
+
+    def _apply(self, fn: Any, recurse: bool = True) -> Any:
+        orig_inv_freq = self.inv_freq
+        ret = super()._apply(fn, recurse=recurse)
+        if self.inv_freq.dtype in (torch.bfloat16, torch.float16):
+            if orig_inv_freq.device.type != "meta":
+                self.inv_freq = orig_inv_freq.to(device=self.inv_freq.device, dtype=torch.float32)
+            else:
+                self.inv_freq = self.inv_freq.to(dtype=torch.float32)
+        return ret
+
+    def _rot_qk(self, q: torch.Tensor, k: torch.Tensor, start_pos: int) -> Tuple[torch.Tensor, torch.Tensor]:
+        T = q.shape[2]
+        pos = torch.arange(start_pos, start_pos + T, device=q.device, dtype=torch.float32).view(1, 1, T, 1)
+        ang = pos * self.inv_freq.float().view(1, 1, 1, -1)
+        c_p, s_p = torch.cos(ang), torch.sin(ang)
+        q_r = apply_rotary(q.float(), c_p, s_p).to(q.dtype)
+        k_r = apply_rotary(k.float(), c_p, s_p).to(k.dtype)
+        return q_r, k_r
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        B, T, D = x.shape
+        H, Dh = self.n_heads, self.d_head
+        qkv = self.qkv(x).view(B, T, 3, H, Dh)
+        q = qkv[:, :, 0].transpose(1, 2)
+        k = qkv[:, :, 1].transpose(1, 2)
+        v = qkv[:, :, 2].transpose(1, 2)
+        q, k = self._rot_qk(q, k, start_pos=0)
+        out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        return self.o_proj(out.transpose(1, 2).contiguous().view(B, T, D))
+
+    def forward_with_kv_cache(
+        self,
+        x: torch.Tensor,
+        k_cache: torch.Tensor,
+        v_cache: torch.Tensor,
+        start_pos: int,
+    ) -> torch.Tensor:
+        B, T, D = x.shape
+        end_pos = start_pos + T
+        if start_pos < 0 or end_pos > k_cache.shape[2]:
+            raise ValueError(
+                f"KV cache out of bounds: start_pos={start_pos}, T={T}, capacity={k_cache.shape[2]}"
+            )
+        H, Dh = self.n_heads, self.d_head
+        qkv = self.qkv(x).view(B, T, 3, H, Dh)
+        if k_cache.dtype != qkv.dtype or v_cache.dtype != qkv.dtype:
+            raise ValueError(
+                f"KV cache dtype mismatch: qkv={qkv.dtype}, k_cache={k_cache.dtype}, v_cache={v_cache.dtype}"
+            )
+        q = qkv[:, :, 0].transpose(1, 2)
+        k = qkv[:, :, 1].transpose(1, 2)
+        v = qkv[:, :, 2].transpose(1, 2)
+        q, k = self._rot_qk(q, k, start_pos=start_pos)
+        k_cache[:, :, start_pos:end_pos, :] = k
+        v_cache[:, :, start_pos:end_pos, :] = v
+        if start_pos == 0 and T > 1:
+            out = F.scaled_dot_product_attention(
+                q, k_cache[:, :, :end_pos, :], v_cache[:, :, :end_pos, :], is_causal=True
+            )
+        elif T == 1:
+            out = F.scaled_dot_product_attention(
+                q, k_cache[:, :, :end_pos, :], v_cache[:, :, :end_pos, :], is_causal=False
+            )
+        else:
+            q_idx = torch.arange(start_pos, end_pos, device=x.device).view(T, 1)
+            k_idx = torch.arange(0, end_pos, device=x.device).view(1, end_pos)
+            out = F.scaled_dot_product_attention(
+                q,
+                k_cache[:, :, :end_pos, :],
+                v_cache[:, :, :end_pos, :],
+                attn_mask=(k_idx <= q_idx),
+                is_causal=False,
+            )
+        return self.o_proj(out.transpose(1, 2).contiguous().view(B, T, D))
+
+
+class StandardRoPEBPEBlock(nn.Module):
+    def __init__(self, d_model: int, n_heads: int, d_ff: int, rope_base: float) -> None:
+        super().__init__()
+        self.norm1 = BPERMSNorm(d_model)
+        self.attn = StandardRoPEAttention124M(d_model=d_model, n_heads=n_heads, rope_base=rope_base)
+        self.norm2 = BPERMSNorm(d_model)
+        self.mlp = nn.Sequential(
+            nn.Linear(d_model, d_ff, bias=False),
+            nn.GELU(approximate="tanh"),
+            nn.Linear(d_ff, d_model, bias=False),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = x + self.attn(self.norm1(x))
+        return x + self.mlp(self.norm2(x))
+
+
+class StandardRoPEBPETransformer124M(nn.Module):
+    """Exact 123,587,328-parameter Paper-1 Standard RoPE Transformer baseline with full KV-cache & eval parity."""
+
+    def __init__(self, cfg: Optional[StandardRoPE124MConfig] = None, arm: str = STANDARD_ROPE_124M_ARM) -> None:
+        super().__init__()
+        self.cfg = cfg if cfg is not None else StandardRoPE124MConfig()
+        self.arm = arm
+        self.d_ff = self.cfg.d_ff
+
+        self.tok_emb = nn.Embedding(self.cfg.vocab_size, self.cfg.d_model)
+        self.blocks = nn.ModuleList(
+            [
+                StandardRoPEBPEBlock(
+                    d_model=self.cfg.d_model,
+                    n_heads=self.cfg.n_heads,
+                    d_ff=self.cfg.d_ff,
+                    rope_base=self.cfg.rope_base,
+                )
+                for _ in range(self.cfg.n_layers)
+            ]
+        )
+        self.final_norm = BPERMSNorm(self.cfg.d_model)
+        self.lm_head = nn.Linear(self.cfg.d_model, self.cfg.vocab_size, bias=False)
+        self.lm_head.weight = self.tok_emb.weight
+
+        self.apply(self._init_weights)
+        for blk in self.blocks:
+            nn.init.normal_(blk.attn.o_proj.weight, mean=0.0, std=0.02 / math.sqrt(2.0 * self.cfg.n_layers))
+            nn.init.normal_(blk.mlp[2].weight, mean=0.0, std=0.02 / math.sqrt(2.0 * self.cfg.n_layers))
+
+    @staticmethod
+    def _init_weights(m: nn.Module) -> None:
+        if isinstance(m, nn.Linear):
+            nn.init.normal_(m.weight, mean=0.0, std=0.02)
+        elif isinstance(m, nn.Embedding):
+            nn.init.normal_(m.weight, mean=0.0, std=0.02)
+
+    def count_parameters(self) -> int:
+        return sum(p.numel() for p in self.parameters())
+
+    def set_vault_mscale(self, enabled: bool = True, orig_max_len: int = 1024) -> None:
+        if isinstance(orig_max_len, bool) or not isinstance(orig_max_len, int) or orig_max_len < 1:
+            raise ValueError(f"orig_max_len must be a positive int, got {orig_max_len!r}")
+        _ = enabled
+
+    def set_rope_scaling(self, mode: str = "none", orig_max_len: int = 1024) -> None:
+        _ = (mode, orig_max_len)
+
+    def init_kv_cache(
+        self,
+        batch_size: int,
+        max_seq_len: int,
+        device: torch.device | str,
+        dtype: torch.dtype = torch.bfloat16,
+    ) -> Dict[str, Any]:
+        L = self.cfg.n_layers
+        H = self.cfg.n_heads
+        Dh = self.cfg.d_model // H
+        return {
+            "k": [torch.zeros((batch_size, H, max_seq_len, Dh), device=device, dtype=dtype) for _ in range(L)],
+            "v": [torch.zeros((batch_size, H, max_seq_len, Dh), device=device, dtype=dtype) for _ in range(L)],
+            "ema": [None] * L,
+            "clock": [None] * L,
+            "gl": [None] * L,
+            "gr": [None] * L,
+            "pos": 0,
+        }
+
+    def forward(
+        self,
+        idx: torch.Tensor,
+        targets: Optional[torch.Tensor] = None,
+        return_diagnostics: bool = False,
+        last_only: bool = False,
+    ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Optional[List[Dict[str, torch.Tensor]]]]:
+        _ = return_diagnostics
+        x = self.tok_emb(idx)
+        for blk in self.blocks:
+            x = blk(x)
+        x = self.final_norm(x)
+        if targets is not None:
+            logits = self.lm_head(x)
+            loss = F.cross_entropy(logits.reshape(-1, logits.size(-1)), targets.reshape(-1))
+            return logits, loss, None
+        if last_only:
+            return self.lm_head(x[:, -1:, :]), None, None
+        return self.lm_head(x), None, None
+
+    def forward_with_kv_cache(
+        self,
+        idx: torch.Tensor,
+        cache: Dict[str, Any],
+        return_all_logits: bool = False,
+    ) -> torch.Tensor:
+        start_pos = int(cache["pos"])
+        end_pos = start_pos + idx.shape[1]
+        cap = cache["k"][0].shape[2]
+        if start_pos < 0 or end_pos > cap:
+            raise ValueError(f"KV cache out of bounds: start_pos={start_pos}, T={idx.shape[1]}, capacity={cap}")
+        k0_dt = cache["k"][0].dtype
+        for li in range(len(self.blocks)):
+            if cache["k"][li].dtype != k0_dt or cache["v"][li].dtype != k0_dt:
+                raise ValueError(
+                    f"Heterogeneous KV cache dtypes at layer {li}: k={cache['k'][li].dtype}, v={cache['v'][li].dtype}, expected={k0_dt}"
+                )
+        x = self.tok_emb(idx)
+        for li, blk in enumerate(self.blocks):
+            a_out = blk.attn.forward_with_kv_cache(
+                blk.norm1(x),
+                cache["k"][li],
+                cache["v"][li],
+                start_pos=start_pos,
             )
             x = x + a_out
             x = x + blk.mlp(blk.norm2(x))
