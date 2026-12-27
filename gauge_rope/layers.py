@@ -432,6 +432,7 @@ class CausalGaugeAttentionArm(nn.Module):
 
     VALID_ARMS = (
         "standard_rope",
+        "standard_nope",
         "paper1_so2_helical",
         "so4_qk_only",
         "su2_left_qkv",
@@ -446,6 +447,7 @@ class CausalGaugeAttentionArm(nn.Module):
         "graded_so2_so5_cay2",
         "gated_deltanet",
         "gdn_attn_head_hybrid",
+        "gdn_nope_head_hybrid",
     )
 
     def __init__(
@@ -762,10 +764,11 @@ class CausalGaugeAttentionArm(nn.Module):
             nn.init.normal_(self.beta_proj.weight, mean=0.0, std=0.02)
             nn.init.constant_(self.beta_proj.bias, 0.0)   # 2*sigmoid(0.0) = 1.0 exact delta rule, up to 2.0 Householder
 
-        elif arm == "gdn_attn_head_hybrid":
+        elif arm in ("gdn_attn_head_hybrid", "gdn_nope_head_hybrid"):
             # Authentic Head-Split Hybrid:
-            # - n_heads >= 2: H_attn = H//2 standard RoPE Softmax heads + H_gdn = H - H_attn ShortConv4 GDN heads.
-            # - n_heads == 1: intra-head half-channel hybrid (Dh//2 RoPE Softmax + Dh//2 ShortConv4 GDN).
+            # - n_heads >= 2: H_attn = H//2 Softmax Attention heads (RoPE or pure NoPE) + H_gdn ShortConv4 GDN heads.
+            # - n_heads == 1: intra-head half-channel hybrid (Dh//2 Softmax + Dh//2 ShortConv4 GDN).
+            self.hybrid_use_rope = arm == "gdn_attn_head_hybrid"
             if n_heads >= 2:
                 self.hybrid_mode = "head"
                 self.n_attn_heads = n_heads // 2
@@ -883,6 +886,9 @@ class CausalGaugeAttentionArm(nn.Module):
             cos, sin = torch.cos(angles), torch.sin(angles)
             q = apply_rotary(q, cos, sin)
             k = apply_rotary(k, cos, sin)
+            attn_out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+
+        elif self.arm == "standard_nope":
             attn_out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
 
         elif self.arm == "paper1_so2_helical":
@@ -1212,17 +1218,18 @@ class CausalGaugeAttentionArm(nn.Module):
                 diag["alpha_mean"] = alpha.mean(dim=(0, 2)).detach()
                 diag["beta_mean"] = beta.mean(dim=(0, 2)).detach()
 
-        elif self.arm == "gdn_attn_head_hybrid":
-            pos = torch.arange(T, device=x.device, dtype=x.dtype).view(1, 1, T, 1)
+        elif self.arm in ("gdn_attn_head_hybrid", "gdn_nope_head_hybrid"):
             alpha = torch.sigmoid(self.alpha_proj(x)).transpose(1, 2)
             beta = 2.0 * torch.sigmoid(self.beta_proj(x)).transpose(1, 2)
             if self.hybrid_mode == "head":
                 H_attn, H_gdn = self.n_attn_heads, self.n_gdn_heads
-                angles = pos * self.inv_freq.view(1, 1, 1, -1)
-                cos, sin = torch.cos(angles), torch.sin(angles)
-                q_a = apply_rotary(q[:, :H_attn], cos, sin)
-                k_a = apply_rotary(k[:, :H_attn], cos, sin)
-                v_a = v[:, :H_attn]
+                q_a, k_a, v_a = q[:, :H_attn], k[:, :H_attn], v[:, :H_attn]
+                if self.hybrid_use_rope:
+                    pos = torch.arange(T, device=x.device, dtype=x.dtype).view(1, 1, T, 1)
+                    angles = pos * self.inv_freq.view(1, 1, 1, -1)
+                    cos, sin = torch.cos(angles), torch.sin(angles)
+                    q_a = apply_rotary(q_a, cos, sin)
+                    k_a = apply_rotary(k_a, cos, sin)
                 out_a = F.scaled_dot_product_attention(q_a, k_a, v_a, is_causal=True)
 
                 d_gdn = H_gdn * Dh
@@ -1238,11 +1245,13 @@ class CausalGaugeAttentionArm(nn.Module):
                 attn_out = torch.cat([out_a, out_g], dim=1)
             else:
                 d_a, d_g = self.d_attn, self.d_gdn
-                angles = pos * self.attn_inv_freq.view(1, 1, 1, -1)
-                cos, sin = torch.cos(angles), torch.sin(angles)
-                q_a = apply_rotary(q[..., :d_a], cos, sin)
-                k_a = apply_rotary(k[..., :d_a], cos, sin)
-                v_a = v[..., :d_a]
+                q_a, k_a, v_a = q[..., :d_a], k[..., :d_a], v[..., :d_a]
+                if self.hybrid_use_rope:
+                    pos = torch.arange(T, device=x.device, dtype=x.dtype).view(1, 1, T, 1)
+                    angles = pos * self.attn_inv_freq.view(1, 1, 1, -1)
+                    cos, sin = torch.cos(angles), torch.sin(angles)
+                    q_a = apply_rotary(q_a, cos, sin)
+                    k_a = apply_rotary(k_a, cos, sin)
                 out_a = F.scaled_dot_product_attention(q_a, k_a, v_a, is_causal=True)
 
                 q_g_in = q[..., d_a:].squeeze(1).transpose(1, 2)  # (B, d_g, T)

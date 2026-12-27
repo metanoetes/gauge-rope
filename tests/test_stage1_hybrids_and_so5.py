@@ -175,60 +175,67 @@ def test_gdn_attn_hybrids_causality_grads_and_param_match() -> None:
     torch.manual_seed(88)
     d_model = 64
 
-    # 1. Layer hybrid (L0=gated_deltanet, L1=standard_rope) works for both H=4 and H=1
+    # 1. Layer hybrids (RoPE and NoPE) work for both H=4 and H=1
     assert resolve_layer_arm("gdn_attn_layer_hybrid", 0) == "gated_deltanet"
     assert resolve_layer_arm("gdn_attn_layer_hybrid", 1) == "standard_rope"
-    for n_heads in (4, 1):
-        m_rope = GaugeCausalTransformer(
-            vocab_size=TOTAL_VOCAB, n_classes=64, arm="standard_rope", d_model=d_model, n_heads=n_heads, n_layers=2
-        )
-        m_lh = GaugeCausalTransformer(
-            vocab_size=TOTAL_VOCAB, n_classes=64, arm="gdn_attn_layer_hybrid", d_model=d_model, n_heads=n_heads, n_layers=2
-        )
-        assert abs(m_lh.count_parameters() - m_rope.count_parameters()) <= 2 * d_model
-        assert m_lh.blocks[0].attn.arm == "gated_deltanet"
-        assert m_lh.blocks[1].attn.arm == "standard_rope"
+    assert resolve_layer_arm("gdn_nope_layer_hybrid", 0) == "gated_deltanet"
+    assert resolve_layer_arm("gdn_nope_layer_hybrid", 1) == "standard_nope"
+    for layer_arm, l1_expected in (
+        ("gdn_attn_layer_hybrid", "standard_rope"),
+        ("gdn_nope_layer_hybrid", "standard_nope"),
+    ):
+        for n_heads in (4, 1):
+            m_rope = GaugeCausalTransformer(
+                vocab_size=TOTAL_VOCAB, n_classes=64, arm="standard_rope", d_model=d_model, n_heads=n_heads, n_layers=2
+            )
+            m_lh = GaugeCausalTransformer(
+                vocab_size=TOTAL_VOCAB, n_classes=64, arm=layer_arm, d_model=d_model, n_heads=n_heads, n_layers=2
+            )
+            assert abs(m_lh.count_parameters() - m_rope.count_parameters()) <= 2 * d_model
+            assert m_lh.blocks[0].attn.arm == "gated_deltanet"
+            assert m_lh.blocks[1].attn.arm == l1_expected
 
-        m_lh.eval()
-        tok1 = torch.randint(0, TOTAL_VOCAB, (2, 18))
-        tok2 = tok1.clone()
-        tok2[:, 9] = (tok2[:, 9] + 5) % TOTAL_VOCAB
-        with torch.no_grad():
-            o1, _ = m_lh(tok1, return_all_positions=True)
-            o2, _ = m_lh(tok2, return_all_positions=True)
-        assert float((o1[:, :9] - o2[:, :9]).abs().max().item()) == 0.0
-        assert float((o1[:, 9:] - o2[:, 9:]).abs().max().item()) > 1e-4
+            m_lh.eval()
+            tok1 = torch.randint(0, TOTAL_VOCAB, (2, 18))
+            tok2 = tok1.clone()
+            tok2[:, 9] = (tok2[:, 9] + 5) % TOTAL_VOCAB
+            with torch.no_grad():
+                o1, _ = m_lh(tok1, return_all_positions=True)
+                o2, _ = m_lh(tok2, return_all_positions=True)
+            assert float((o1[:, :9] - o2[:, :9]).abs().max().item()) == 0.0
+            assert float((o1[:, 9:] - o2[:, 9:]).abs().max().item()) > 1e-4
 
-        m_lh.train()
-        out_tr, _ = m_lh(tok1, return_all_positions=True)
-        out_tr.pow(2).mean().backward()
-        for name, p in m_lh.named_parameters():
-            assert p.grad is not None and torch.isfinite(p.grad).all(), f"Bad grad on {name}"
+            m_lh.train()
+            out_tr, _ = m_lh(tok1, return_all_positions=True)
+            out_tr.pow(2).mean().backward()
+            for name, p in m_lh.named_parameters():
+                assert p.grad is not None and torch.isfinite(p.grad).all(), f"Bad grad on {layer_arm}.{name}"
 
-    # 2. Head hybrid (2 RoPE + 2 ShortConv4 GDN for H=4; half-channel RoPE + GDN for H=1)
-    for n_heads in (4, 1):
-        m_rope_h = GaugeCausalTransformer(
-            vocab_size=TOTAL_VOCAB, n_classes=64, arm="standard_rope", d_model=d_model, n_heads=n_heads, n_layers=2
-        )
-        m_hh = GaugeCausalTransformer(
-            vocab_size=TOTAL_VOCAB, n_classes=64, arm="gdn_attn_head_hybrid", d_model=d_model, n_heads=n_heads, n_layers=2
-        )
-        assert abs(m_hh.count_parameters() - m_rope_h.count_parameters()) <= 2 * d_model
-        m_hh.eval()
-        tok1 = torch.randint(0, TOTAL_VOCAB, (2, 18))
-        tok2 = tok1.clone()
-        tok2[:, 9] = (tok2[:, 9] + 5) % TOTAL_VOCAB
-        with torch.no_grad():
-            o1, _ = m_hh(tok1, return_all_positions=True)
-            o2, _ = m_hh(tok2, return_all_positions=True)
-        assert float((o1[:, :9] - o2[:, :9]).abs().max().item()) == 0.0
-        assert float((o1[:, 9:] - o2[:, 9:]).abs().max().item()) > 1e-4
+    # 2. Head hybrids (RoPE and pure NoPE + ShortConv4 GDN) for H=4 and H=1
+    for head_arm in ("gdn_attn_head_hybrid", "gdn_nope_head_hybrid"):
+        for n_heads in (4, 1):
+            m_rope_h = GaugeCausalTransformer(
+                vocab_size=TOTAL_VOCAB, n_classes=64, arm="standard_rope", d_model=d_model, n_heads=n_heads, n_layers=2
+            )
+            m_hh = GaugeCausalTransformer(
+                vocab_size=TOTAL_VOCAB, n_classes=64, arm=head_arm, d_model=d_model, n_heads=n_heads, n_layers=2
+            )
+            assert abs(m_hh.count_parameters() - m_rope_h.count_parameters()) <= 2 * d_model
+            m_hh.eval()
+            tok1 = torch.randint(0, TOTAL_VOCAB, (2, 18))
+            tok2 = tok1.clone()
+            tok2[:, 9] = (tok2[:, 9] + 5) % TOTAL_VOCAB
+            with torch.no_grad():
+                o1, _ = m_hh(tok1, return_all_positions=True)
+                o2, _ = m_hh(tok2, return_all_positions=True)
+            assert float((o1[:, :9] - o2[:, :9]).abs().max().item()) == 0.0
+            assert float((o1[:, 9:] - o2[:, 9:]).abs().max().item()) > 1e-4
 
-        m_hh.train()
-        out_tr, _ = m_hh(tok1, return_all_positions=True)
-        out_tr.pow(2).mean().backward()
-        for name, p in m_hh.named_parameters():
-            assert p.grad is not None and torch.isfinite(p.grad).all(), f"Bad grad on {name}"
+            m_hh.train()
+            out_tr, _ = m_hh(tok1, return_all_positions=True)
+            out_tr.pow(2).mean().backward()
+            for name, p in m_hh.named_parameters():
+                assert p.grad is not None and torch.isfinite(p.grad).all(), f"Bad grad on {head_arm}.{name}"
 
 
 def test_graded_124m_head_purity_arms_pairwise_and_param_match() -> None:
