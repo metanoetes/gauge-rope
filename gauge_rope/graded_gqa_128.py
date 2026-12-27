@@ -482,7 +482,8 @@ if HAS_TRITON:
                 tl.store(DQKV_ptr + row_dout + v_tail_off, dvt0, mask=mask)
                 tl.store(DQKV_ptr + row_dout + v_tail_off + 1, dvt1, mask=mask)
 
-                dz_t = tl.load(DK_ptr + kv_out_row[:, 0] + 125, mask=mask_t, other=0.0).to(tl.float32)
+                kv_out_1d = ((b * H_KV + hk) * T + offs_t64) * 128
+                dz_t = tl.load(DK_ptr + kv_out_1d + 125, mask=mask_t, other=0.0).to(tl.float32)
                 for g_i in tl.static_range(G):
                     hq = hk * G + g_i
                     q_out_hi = ((b * H_Q + hq) * T + offs_t64) * 128 + 124
