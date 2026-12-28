@@ -38,6 +38,11 @@ Theodorus~Jozef Dekker.
 \newblock A floating-point technique for extending the available precision.
 \newblock {\em Numerische Mathematik}, 18(3):224--242, 1971.
 
+\bibitem{godavarti2026accumulated}
+Mahesh Godavarti.
+\newblock Why do accumulated transformations extrapolate?
+\newblock {\em arXiv preprint arXiv:2606.24975}, 2026.
+
 \bibitem{golovneva2024cope}
 Olga Golovneva, Tianlu Wang, Jason Weston, and Sainbayar Sukhbaatar.
 \newblock Contextual position encoding: Learning to count what's important.
@@ -51,6 +56,12 @@ Riccardo Grazzi, Julien Siems, J{\"o}rg K.~H. Franke, Arber Zela, Frank Hutter,
   eigenvalues.
 \newblock In {\em International Conference on Learning Representations (ICLR)},
   2025.
+
+\bibitem{jia2026liessm}
+Zeyu Jia.
+\newblock Non-commutative lie-algebraic state-space models: Finite-division
+  variety laws, semidirect cascades, and gradient saddle escape.
+\newblock {\em arXiv preprint arXiv:2610.00329}, 2026.
 
 \bibitem{kazemnejad2023nope}
 Amirhossein Kazemnejad, Inkit Padhi, Karthikeyan Natesan~Ramamurthy, Payel Das,
@@ -145,6 +156,15 @@ Songlin Yang, Jan Kautz, and Ali Hatamizadeh.
 \newblock Gated delta networks: Improving {Mamba2} with delta rule.
 \newblock In {\em International Conference on Learning Representations (ICLR)},
   2025.
+
+\bibitem{yang2025path}
+Songlin Yang, Yikang Shen, Kaiyue Wen, Shawn Tan, Mayank Mishra, Liliang Ren,
+  Rameswar Panda, and Yoon Kim.
+\newblock {PaTH} attention: Position encoding via accumulating householder
+  transformations.
+\newblock In {\em Advances in Neural Information Processing Systems (NeurIPS)},
+  2025.
+\newblock arXiv:2505.16381.
 
 \bibitem{yao2025geope}
 Yupu Yao and Bowen Yang.

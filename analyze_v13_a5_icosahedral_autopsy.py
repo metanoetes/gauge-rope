@@ -172,9 +172,10 @@ def _build_all_faithful_a5_representations() -> List[Tuple[str, np.ndarray]]:
     idx_id = int(np.argmax(traces))
 
     idx_map = {p: i for i, p in enumerate(A5_ELEMS)}
-    g2_perm = (1, 0, 3, 2, 4)  # order 2
-    g3_perm = (1, 2, 0, 3, 4)  # order 3 (generator 1!)
-    # Search for a valid isomorphism from A_5 -> I_60
+    # Two generators of ALL 60 elements of A_5: order-2 (0 1)(2 3) and order-3 (1 2 4) -> product has order 5!
+    g2_perm = (1, 0, 3, 2, 4)  # order 2: (0 1)(2 3)
+    g3_perm = (0, 2, 4, 3, 1)  # order 3: (1 2 4)
+    # Search for a valid isomorphism from A_5 -> I_60 (matching left multiplication A5_MUL)
     base_X: Optional[np.ndarray] = None
     for i in np.where(np.isclose(traces, -1.0, atol=1e-4))[0]:
         for j in np.where(np.isclose(traces, 0.0, atol=1e-4))[0]:
@@ -182,7 +183,7 @@ def _build_all_faithful_a5_representations() -> List[Tuple[str, np.ndarray]]:
             todo = [A5_ELEMS[0]]
             for p in todo:
                 for gen, k in ((g2_perm, int(i)), (g3_perm, int(j))):
-                    h = tuple(p[m] for m in gen)
+                    h = tuple(gen[p[m]] for m in range(5))
                     if h not in mapping:
                         mapping[h] = int(prods[k, mapping[p]])
                         todo.append(h)
@@ -581,16 +582,17 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--steps", type=int, default=2500)
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
-    ap.add_argument("--workers", type=int, default=6)
-    ap.add_argument("--out", type=str, default="results/v13_stage1_a5_icosahedral_autopsy.json")
-    args = ap.parse_args()
-
-    arms = [
+    ap.add_argument("--arms", type=str, nargs="+", default=[
         "graded_so2_so3_cay2_stab",
         "graded_so3_qk_only",
         "geope_additive_qkv",
         "pairwise_additive_qkv",
-    ]
+    ])
+    ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--out", type=str, default="results/v13_stage1_a5_icosahedral_autopsy.json")
+    args = ap.parse_args()
+
+    arms = list(args.arms)
     jobs = [(arm, s, args.steps, 64, 1024) for arm in arms for s in args.seeds]
     t0 = time.time()
     print(f"Launching {len(jobs)} matched {args.steps}-step A_5 jobs across {args.workers} CPU workers...", flush=True)
