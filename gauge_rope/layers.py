@@ -1,5 +1,5 @@
 """Core Non-Abelian Gauge Attention layers: quaternion Lie algebra, O(log T) parallel scan,
-SU(2)_L / SO(3)+1 / SO(4) / Graded SO(2)+SO(3)+1 (Double-Cayley) orthogonal fiber transport,
+SU(2)_L / SO(3)+1 / SO(4) / Graded SO(2)+SO(3)+1 (Conformal Cayley) orthogonal fiber transport,
 and unmodified FlashAttention helical damping.
 """
 
@@ -68,11 +68,15 @@ def quat_exp(omega: torch.Tensor) -> torch.Tensor:
 
 
 def quat_cayley2(omega: torch.Tensor) -> torch.Tensor:
-    """Conformal Double-Cayley ([2/2] Pade / inverse stereographic projection) su(2) -> SU(2).
+    """Conformal quaternion Cayley / inverse-stereographic map su(2) -> SU(2) ([1/1] Pade of exp).
 
-    Phi(omega) = Cay(omega/2)^2 = ((1 - r^2/4)/(1 + r^2/4), omega/(1 + r^2/4)), r = ||omega||.
+    U(omega) = Cay_H(omega/2) = (1 + omega/2)(1 - omega/2)^{-1}
+             = ((1 - r^2/4)/(1 + r^2/4), omega/(1 + r^2/4)),  r = ||omega||.
+
     Zero trig/sqrt, exact unit norm identically, global Jacobian condition number kappa == 1.0,
-    matches quat_exp(omega) to 2nd order at 0, and reaches exact 180-deg (0, n_hat) at ||omega|| = 2.
+    matches quat_exp(omega) to 2nd order at 0, and hits exact 180-deg SO(3) rotations (0, n_hat)
+    at finite ||omega|| = 2 (since Ad: SU(2) -> SO(3) doubles the angle, inducing the squared
+    SO(3) Cayley matrix R(U) = Cay_SO3([omega]_x / 2)^2 with pole pushed to 360-deg in SO(3)).
     """
     r_sq = (omega * omega).sum(dim=-1, keepdim=True)
     q_r2 = 0.25 * r_sq
@@ -80,6 +84,26 @@ def quat_cayley2(omega: torch.Tensor) -> torch.Tensor:
     w = (1.0 - q_r2) * inv_denom
     xyz = omega * inv_denom
     return torch.cat([w, xyz], dim=-1)
+
+
+def log_quat_cayley(omega: torch.Tensor) -> torch.Tensor:
+    """Smooth su(2) -> su(2) log of `quat_cayley2`: log(Cay_H(omega/2)) = (2*atan(r/2)/r) * omega.
+
+    Satisfies `quat_exp(log_quat_cayley(omega)) == quat_cayley2(omega)` identically for all omega,
+    with C-infinity Taylor expansion `1 - r^2/12 + r^4/80` near 0 (zero 0/0 NaN gradients) and
+    identical conformal radial self-damping Jacobian `1 / (1 + r^2/4)`. Used by the GeoPE-Additive
+    commutative Lie-algebra baseline (`G_t = exp(sum_{s<=t} log_quat_cayley(omega_s))`).
+    """
+    r_sq = (omega * omega).sum(dim=-1, keepdim=True)
+    small = r_sq < 1e-6
+    safe_sq = torch.where(small, torch.ones_like(r_sq), r_sq)
+    r = torch.sqrt(safe_sq)
+    scale = torch.where(
+        small,
+        1.0 - r_sq / 12.0 + (r_sq * r_sq) / 80.0,
+        2.0 * torch.atan(0.5 * r) / r,
+    )
+    return scale * omega
 
 
 class _FastQuatScanFn(torch.autograd.Function):
@@ -443,6 +467,10 @@ class CausalGaugeAttentionArm(nn.Module):
         "graded_so2_so3_cay2_stab",
         "graded_so2_so3_cay2_larmor",
         "cope_baseline",
+        "liere_1d",
+        "so3_rope_static",
+        "geope_additive_qkv",
+        "graded_so3_qk_only",
         "graded_124m_mixed",
         "graded_124m_nope_na",
         "graded_124m_pure_na",
@@ -561,21 +589,58 @@ class CausalGaugeAttentionArm(nn.Module):
                 torch.randn(1, n_heads, self.d_head, self.cope_npos_max) * 0.02
             )
 
-        elif arm in ("graded_so2_so3_cay2", "graded_so2_so3_cay2_stab", "graded_so2_so3_cay2_larmor") or (
+        elif arm == "liere_1d":
+            # Canonical 1D LieRE (Ostmeier et al., ICML 2025):
+            # Per-head learned dense skew-symmetric generator A_h in so(d_head), R_{h,t} = exp(t * A_h) on Q/K.
+            tri_i, tri_j = torch.triu_indices(self.d_head, self.d_head, offset=1)
+            self.register_buffer("_liere_i", tri_i, persistent=False)
+            self.register_buffer("_liere_j", tri_j, persistent=False)
+            n_skew = int(tri_i.numel())
+            init_a = torch.zeros(n_heads, self.d_head, self.d_head, dtype=torch.float32)
+            # Non-strawman init: match RoPE 2x2 superdiagonal frequencies + small dense off-block coupling
+            for k in range(self.d_head // 2):
+                init_a[:, 2 * k, 2 * k + 1] = inv_freq[k]
+            init_skew = init_a[:, tri_i, tri_j] + 0.01 * float(inv_freq.mean().item()) * torch.randn(n_heads, n_skew)
+            self.liere_skew = nn.Parameter(init_skew)
+
+        elif arm == "so3_rope_static":
+            # Static 1D SO(3)-RoPE / QuatRoPE baseline (Libner et al., 2026; Zhou et al., CVPR 2026):
+            # Learned static 3D rotation axis/frequency per (head, 4D block), G_t = exp(t * w_{h,b}) on Q/K only.
+            init_w = torch.zeros(n_heads, self.n_blocks, 3, dtype=torch.float32)
+            theta_even = inv_freq[0::2]
+            init_w[:, :, 0] = (0.5 * theta_even).unsqueeze(0)
+            init_w[:, :, 1:3] = 0.02 * (0.5 * theta_even).view(1, self.n_blocks, 1) * torch.randn(
+                n_heads, self.n_blocks, 2
+            )
+            self.so3_static_omega = nn.Parameter(init_w)
+
+        elif arm in (
+            "graded_so2_so3_cay2",
+            "graded_so2_so3_cay2_stab",
+            "graded_so2_so3_cay2_larmor",
+            "geope_additive_qkv",
+            "graded_so3_qk_only",
+        ) or (
             arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na") and n_heads < 4
         ):
-            # Role-Split Graded Fiber + Conformal Double-Cayley (quat_cayley2):
+            # Role-Split Graded Fiber + Conformal Quaternion Cayley (quat_cayley2):
             # - When n_heads >= 2: first half of heads = pure Paper-1 Abelian SO(2) (hard-zero eps=0, full
             #   inv_freq spectrum, zero a_raw noise -> exact G4 bandpass!); second half = pure zero-base
             #   SO(3)+1 (omega_base == 0, zero Larmor precession, unattenuated O(1) quat_cayley2).
             # - For graded_so2_so3_cay2_larmor: adds fixed positional base frequency omega_base = (0.5*theta_b, 0, 0)
             #   to omega_na to empirically test Remark 1 (Larmor collapse back to U(1)).
+            # - For geope_additive_qkv: replaces non-Abelian product scan with commutative Lie-algebra sum
+            #   G_t = exp(sum_{s<=t} log_quat_cayley(omega_s)) (content-gated GeoPE baseline).
+            # - For graded_so3_qk_only: applies our non-Abelian quaternion scan strictly to Role-2 Q/K only
+            #   (leaving Role-2 V and Output unrotated to isolate covariant Value transport).
             # - When n_heads == 1: intra-head block-graded (B4//4 Abelian SO(2) blocks with hard-zero eps=0
             #   + remaining 3*B4//4 pure zero-base SO(3)+1 blocks with quat_cayley2).
             # - For *_stab (and graded_124m_mixed fallback): slow non-Abelian head bounds damping via
             #   lam_slow_na = 0.002 * sigmoid(spiral_eta_slow) (init 0.0005) to prevent early decay drift.
             self._cap_slow_na_lam = arm not in ("graded_so2_so3_cay2", "graded_so2_so3_cay2_larmor")
             self._use_larmor_base = arm == "graded_so2_so3_cay2_larmor"
+            self._use_geope_additive = arm == "geope_additive_qkv"
+            self._use_so3_qk_only = arm == "graded_so3_qk_only"
             d_gate = max(8, d_model // n_heads) if n_heads >= 2 else max(16, (d_model // 2) // n_heads)
             self.ema_gate = EMANoveltyGate(d_model, n_heads, d_gate=d_gate, max_gamma=0.88)
 
@@ -818,6 +883,8 @@ class CausalGaugeAttentionArm(nn.Module):
                 "graded_so2_so3_cay2",
                 "graded_so2_so3_cay2_stab",
                 "graded_so2_so3_cay2_larmor",
+                "geope_additive_qkv",
+                "graded_so3_qk_only",
                 "graded_so2_so5_cay2",
             ) or (
                 self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na")
@@ -969,7 +1036,37 @@ class CausalGaugeAttentionArm(nn.Module):
             if diag is not None:
                 diag["cope_pos_mean"] = pos.masked_fill(future_mask, 0.0).mean().detach()
 
-        elif self.arm in ("graded_so2_so3_cay2", "graded_so2_so3_cay2_stab", "graded_so2_so3_cay2_larmor") or (
+        elif self.arm == "liere_1d":
+            # Canonical 1D LieRE: dense skew-symmetric A_h in so(d_h), R_{h,t} = exp(t * A_h) on Q/K
+            A = torch.zeros((H, Dh, Dh), device=x.device, dtype=torch.float32)
+            A[:, self._liere_i, self._liere_j] = self.liere_skew.float()
+            A[:, self._liere_j, self._liere_i] = -self.liere_skew.float()
+            pos = torch.arange(T, device=x.device, dtype=torch.float32).view(1, T, 1, 1)
+            R = torch.matrix_exp(pos * A.unsqueeze(1)).to(q.dtype)  # (H, T, Dh, Dh), orthogonal
+            q_rot = torch.einsum("htde,bhte->bhtd", R, q)
+            k_rot = torch.einsum("htde,bhte->bhtd", R, k)
+            attn_out = F.scaled_dot_product_attention(q_rot, k_rot, v, is_causal=True)
+            if diag is not None:
+                diag["liere_skew_norm"] = A.norm().detach()
+
+        elif self.arm == "so3_rope_static":
+            # Static 1D SO(3)-RoPE / QuatRoPE: G_{h,b,t} = exp(t * w_{h,b}) on Q/K only
+            pos = torch.arange(T, device=x.device, dtype=torch.float32).view(1, 1, T, 1, 1)
+            g = quat_exp(pos * self.so3_static_omega.float().view(1, H, 1, B4, 3)).to(q.dtype)
+            g_inv = quat_conj(g)
+            q_rot = quat_act_so3(g_inv, q.reshape(B, H, T, B4, 4)).reshape(B, H, T, Dh)
+            k_rot = quat_act_so3(g_inv, k.reshape(B, H, T, B4, 4)).reshape(B, H, T, Dh)
+            attn_out = F.scaled_dot_product_attention(q_rot, k_rot, v, is_causal=True)
+            if diag is not None:
+                diag["so3_static_omega_norm"] = self.so3_static_omega.norm().detach()
+
+        elif self.arm in (
+            "graded_so2_so3_cay2",
+            "graded_so2_so3_cay2_stab",
+            "graded_so2_so3_cay2_larmor",
+            "geope_additive_qkv",
+            "graded_so3_qk_only",
+        ) or (
             self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na")
             and self.graded_mode != "mixed_124m"
         ):
@@ -998,13 +1095,20 @@ class CausalGaugeAttentionArm(nn.Module):
                     larmor_base = torch.zeros((1, 1, 1, B4, 3), device=x.device, dtype=omega_na.dtype)
                     larmor_base[..., 0] = 0.5 * self.inv_freq[0::2].to(omega_na.dtype).view(1, 1, 1, B4)
                     omega_na = omega_na + larmor_base
-                u_na = quat_cayley2(omega_na)
-                g_l = parallel_quat_scan(u_na)
+                if getattr(self, "_use_geope_additive", False):
+                    # Commutative Lie-algebra sum (GeoPE geometric-mean baseline, dropping [A, B])
+                    g_l = quat_exp(torch.cumsum(log_quat_cayley(omega_na), dim=2))
+                else:
+                    u_na = quat_cayley2(omega_na)
+                    g_l = parallel_quat_scan(u_na)
                 g_l_inv = quat_conj(g_l)
 
                 q_na = quat_act_so3(g_l_inv, q[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
                 k_na = quat_act_so3(g_l_inv, k[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
-                v_na = quat_act_so3(g_l_inv, v[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
+                if getattr(self, "_use_so3_qk_only", False):
+                    v_na = v[:, H_ab:]
+                else:
+                    v_na = quat_act_so3(g_l_inv, v[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
 
                 # Single unified unmodified SDPA call across all H heads
                 q_t = torch.cat([q_ab, q_na], dim=1)
@@ -1013,7 +1117,10 @@ class CausalGaugeAttentionArm(nn.Module):
                 attn_raw = flash_spiral_sdpa(q_t, k_t, v_t, fog_clock, lambdas)
 
                 out_ab = apply_rotary(attn_raw[:, :H_ab], cos_ab, sin_ab)
-                out_na = quat_act_so3(g_l, attn_raw[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
+                if getattr(self, "_use_so3_qk_only", False):
+                    out_na = attn_raw[:, H_ab:]
+                else:
+                    out_na = quat_act_so3(g_l, attn_raw[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
                 attn_out = torch.cat([out_ab, out_na], dim=1)
 
                 if diag is not None:
@@ -1043,13 +1150,19 @@ class CausalGaugeAttentionArm(nn.Module):
                     larmor_base = torch.zeros((1, 1, 1, b_na, 3), device=x.device, dtype=omega_na.dtype)
                     larmor_base[..., 0] = 0.5 * self.inv_freq[0::2][:b_na].to(omega_na.dtype).view(1, 1, 1, b_na)
                     omega_na = omega_na + larmor_base
-                u_na = quat_cayley2(omega_na)
-                g_l = parallel_quat_scan(u_na)
+                if getattr(self, "_use_geope_additive", False):
+                    g_l = quat_exp(torch.cumsum(log_quat_cayley(omega_na), dim=2))
+                else:
+                    u_na = quat_cayley2(omega_na)
+                    g_l = parallel_quat_scan(u_na)
                 g_l_inv = quat_conj(g_l)
 
                 q_na = quat_act_so3(g_l_inv, q[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
                 k_na = quat_act_so3(g_l_inv, k[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
-                v_na = quat_act_so3(g_l_inv, v[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
+                if getattr(self, "_use_so3_qk_only", False):
+                    v_na = v[..., d_ab:]
+                else:
+                    v_na = quat_act_so3(g_l_inv, v[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
 
                 q_t = torch.cat([q_ab, q_na], dim=-1)
                 k_t = torch.cat([k_ab, k_na], dim=-1)
@@ -1057,7 +1170,10 @@ class CausalGaugeAttentionArm(nn.Module):
                 attn_raw = flash_spiral_sdpa(q_t, k_t, v_t, fog_clock, lambdas)
 
                 out_ab = apply_rotary(attn_raw[..., :d_ab], cos_ab, sin_ab)
-                out_na = quat_act_so3(g_l, attn_raw[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
+                if getattr(self, "_use_so3_qk_only", False):
+                    out_na = attn_raw[..., d_ab:]
+                else:
+                    out_na = quat_act_so3(g_l, attn_raw[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
                 attn_out = torch.cat([out_ab, out_na], dim=-1)
 
                 if diag is not None:

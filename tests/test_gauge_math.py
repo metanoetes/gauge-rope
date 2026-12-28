@@ -50,7 +50,7 @@ def test_quat_exp_smooth_zero_grad() -> None:
 
 
 def test_quat_cayley2_conformal_and_180_flip() -> None:
-    """Verify Double-Cayley unit norm, zero grad, exact 180-deg flip at r=2, and kappa == 1.0."""
+    """Verify Cay_H(w/2) identity, R(U) == Cay_SO3([w]_x/2)^2, unit norm, 180-deg flip at r=2, and kappa == 1.0."""
     # Smooth zero gradient
     omega0 = torch.zeros(4, 3, dtype=torch.float64, requires_grad=True)
     q0 = quat_cayley2(omega0)

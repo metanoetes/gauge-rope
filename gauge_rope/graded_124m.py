@@ -47,9 +47,11 @@ from .gauge_124m import (
 )
 from .layers import (
     apply_rotary,
+    log_quat_cayley,
     quat_act_so3,
     quat_cayley2,
     quat_conj,
+    quat_exp,
     quat_mul,
     quat_normalize,
 )
@@ -64,7 +66,7 @@ except Exception:
 
 
 # ---------------------------------------------------------------------------
-# 1. Fused Conformal Double-Cayley (`quat_cayley2`) + Parallel Quaternion Scan
+# 1. Fused Conformal Quaternion Cayley (`quat_cayley2`) + Parallel Quaternion Scan
 # ---------------------------------------------------------------------------
 
 
@@ -137,7 +139,7 @@ if HAS_TRITON:
         w2 = tl.load(W_ptr + base3 + 1, mask=mask, other=0.0).to(tl.float32)
         w3 = tl.load(W_ptr + base3 + 2, mask=mask, other=0.0).to(tl.float32)
 
-        # Conformal Double-Cayley: u = ((1 - r^2/4)/(1 + r^2/4), w/(1 + r^2/4)) -> exact unit norm!
+        # Conformal Quaternion Cayley Cay_H(w/2): u = ((1 - r^2/4)/(1 + r^2/4), w/(1 + r^2/4)) -> exact unit norm!
         # For masked positions (w=0), yields identity (1, 0, 0, 0).
         r2_q = 0.25 * (w1 * w1 + w2 * w2 + w3 * w3)
         inv_d = 1.0 / (1.0 + r2_q)
@@ -1860,12 +1862,12 @@ class GradedGaugeAttention124M(nn.Module):
         split_bf16: bool = True,
         vault_lambda: float = 0.0,
         cap_slow_na_lam: bool = False,
-        role3_mode: str = "so3",  # "so3" | "abelian_twin" | "conformal_abelian"
+        role3_mode: str = "so3",  # "so3" | "geope_additive" | "abelian_twin" | "conformal_abelian"
     ) -> None:
         super().__init__()
         assert d_model % n_heads == 0 and (d_model // n_heads) == 64
         assert clock_mode in ("ema", "linear")
-        assert role3_mode in ("so3", "abelian_twin", "conformal_abelian")
+        assert role3_mode in ("so3", "geope_additive", "abelian_twin", "conformal_abelian")
         assert 0 <= n_vault and 0 <= n_abelian and (n_vault + n_abelian) < n_heads
         assert 1 <= n_na_blocks <= 15
         assert vault_lambda >= 0.0
@@ -1893,10 +1895,12 @@ class GradedGaugeAttention124M(nn.Module):
 
         # Role-3 zero-base generator projection:
         #   - "so3":               n_graded x n_na_blocks x 3 (axis-angle in su(2), std = 0.12 / sqrt(d))
+        #   - "geope_additive":    n_graded x n_na_blocks x 3 (identical 3D su(2) & 15 v_0 lanes; commutative
+        #                          Lie-algebra sum G_t = exp(sum log_quat_cayley(w_s)), dropping [A, B])
         #   - "abelian_twin":      n_graded x (2 * n_na_blocks) (linear SO(2) angles, std = 0.24*sqrt(2)/sqrt(d))
-        #   - "conformal_abelian": n_graded x (2 * n_na_blocks) (1D conformal double-Cayley 4*atan(w/2),
+        #   - "conformal_abelian": n_graded x (2 * n_na_blocks) (1D conformal Cayley 4*atan(w/2),
         #                          std = 0.12*sqrt(2)/sqrt(d) -> dphi ~ 2*w matches SO(3) transverse init & Jacobian)
-        if role3_mode == "so3":
+        if role3_mode in ("so3", "geope_additive"):
             self.axis_proj = nn.Linear(d_model, self.n_graded * self.n_na_blocks * 3, bias=False)
             nn.init.normal_(self.axis_proj.weight, mean=0.0, std=0.12 / math.sqrt(d_model))
         elif role3_mode == "conformal_abelian":
@@ -2150,7 +2154,7 @@ class GradedGaugeAttention124M(nn.Module):
         """Zero-base per-plane Abelian `SO(2)` angle increments `(B, H_graded, T, 2 * N_NA_BLOCKS)` in fp32.
 
         - `role3_mode == 'abelian_twin'`: linear `dphi = g * a` (unbounded cumsum into cos/sin).
-        - `role3_mode == 'conformal_abelian'`: exact 1D conformal double-Cayley restriction of `quat_cayley2`:
+        - `role3_mode == 'conformal_abelian'`: exact 1D conformal Cayley restriction of `quat_cayley2`:
           `dphi = 4 * atan((g * a) / 2)` (identical `O(1 / (1 + w^2 / 4))` self-damping Jacobian, zero aliasing).
         """
         B, T, _ = x.shape
@@ -2308,9 +2312,13 @@ class GradedGaugeAttention124M(nn.Module):
         eff_split = bool(self.split_bf16 and qkv.dtype == torch.bfloat16)
         vault_dekker = self.vault_lambda > 0.0
 
-        if self.role3_mode == "so3":
+        if self.role3_mode in ("so3", "geope_additive"):
             omega_na = self._compute_omega_na(x, g_na_spin)  # (B, H_graded, N_NA_BLOCKS, T, 3)
-            g_l_na = fast_cayley_quat_scan(omega_na)         # (B, H_graded, N_NA_BLOCKS, T, 4)
+            if self.role3_mode == "so3":
+                g_l_na = fast_cayley_quat_scan(omega_na)     # (B, H_graded, N_NA_BLOCKS, T, 4)
+            else:
+                # Commutative GeoPE Lie-algebra accumulation: G_t = exp(sum_{s<=t} log(Cay_H(omega_s / 2)))
+                g_l_na = quat_exp(torch.cumsum(log_quat_cayley(omega_na), dim=3))
             q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
                 qkv,
                 g_l_na,
@@ -2415,17 +2423,24 @@ class GradedGaugeAttention124M(nn.Module):
         eff_split = bool(self.split_bf16 and qkv.dtype == torch.bfloat16)
         vault_dekker = self.vault_lambda > 0.0
 
-        if self.role3_mode == "so3":
+        if self.role3_mode in ("so3", "geope_additive"):
             omega_na = self._compute_omega_na(x, g_na_spin)  # (B, H_graded, N_NA_BLOCKS, T, 3)
-            if start_pos == 0:
-                g_l_na = fast_cayley_quat_scan(omega_na)
-            elif T == 1:
-                u_step = quat_cayley2(omega_na[:, :, :, 0])
-                g_l_na = quat_normalize(quat_mul(u_step, gl_state)).unsqueeze(3)
+            if self.role3_mode == "so3":
+                if start_pos == 0:
+                    g_l_na = fast_cayley_quat_scan(omega_na)
+                elif T == 1:
+                    u_step = quat_cayley2(omega_na[:, :, :, 0])
+                    g_l_na = quat_normalize(quat_mul(u_step, gl_state)).unsqueeze(3)
+                else:
+                    p_l = fast_cayley_quat_scan(omega_na)
+                    g_l_na = quat_normalize(quat_mul(p_l, gl_state.unsqueeze(3)))
+                gl_state.copy_(g_l_na[:, :, :, -1])
             else:
-                p_l = fast_cayley_quat_scan(omega_na)
-                g_l_na = quat_normalize(quat_mul(p_l, gl_state.unsqueeze(3)))
-            gl_state.copy_(g_l_na[:, :, :, -1])
+                omega_log = log_quat_cayley(omega_na)
+                omega_inc = torch.cumsum(omega_log, dim=3)
+                omega_cum = omega_inc if start_pos == 0 else (gl_state.unsqueeze(3) + omega_inc)
+                gl_state.copy_(omega_cum[:, :, :, -1])
+                g_l_na = quat_exp(omega_cum)
 
             q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
                 qkv,
@@ -2471,7 +2486,7 @@ class GradedGaugeAttention124M(nn.Module):
                 is_causal=False,
             )
 
-        if self.role3_mode == "so3":
+        if self.role3_mode in ("so3", "geope_additive"):
             out_btd = _graded_out_64_fwd_op(
                 attn_out,
                 g_l_na,
@@ -2495,6 +2510,7 @@ VALID_124M_GRADED_ARMS = (
     "graded_so2_so3_dekker_60_4",
     "split_graded_so2_so3_dekker_60_4",
     "split_pure_so3_dekker_60_4",
+    "split_geope_additive_dekker_60_4",
     "split_abelian_twin_dekker_60_4",
     "split_conformal_abelian_dekker_60_4",
 )
@@ -2508,6 +2524,7 @@ def _resolve_graded_clock_mode(arm: str, layer_idx: int) -> str:
     if arm in (
         "split_graded_so2_so3_dekker_60_4",
         "split_pure_so3_dekker_60_4",
+        "split_geope_additive_dekker_60_4",
         "split_abelian_twin_dekker_60_4",
         "split_conformal_abelian_dekker_60_4",
     ):
@@ -2602,6 +2619,15 @@ def default_cfg_for_graded_arm(arm: str) -> GradedGauge124MConfig:
             cap_slow_na_lam=True,
             role3_mode="so3",
         )
+    if arm == "split_geope_additive_dekker_60_4":
+        return GradedGauge124MConfig(
+            n_vault=2,
+            n_abelian=8,
+            n_na_blocks=15,
+            vault_lambda=5e-4,
+            cap_slow_na_lam=True,
+            role3_mode="geope_additive",
+        )
     if arm == "split_abelian_twin_dekker_60_4":
         return GradedGauge124MConfig(
             n_vault=2,
@@ -2624,6 +2650,8 @@ def default_cfg_for_graded_arm(arm: str) -> GradedGauge124MConfig:
 
 
 def _resolve_role3_mode(cfg: GradedGauge124MConfig, arm: str) -> str:
+    if arm == "split_geope_additive_dekker_60_4":
+        return "geope_additive"
     if arm == "split_abelian_twin_dekker_60_4":
         return "abelian_twin"
     if arm == "split_conformal_abelian_dekker_60_4":
@@ -2663,6 +2691,7 @@ def compute_graded_124m_matched_dff(cfg: GradedGauge124MConfig, arm: str) -> int
     # keep legacy even alignment for Stage-1/pilot checkpoints so existing saved weights stay 100% loadable.
     if arm in (
         "split_pure_so3_dekker_60_4",
+        "split_geope_additive_dekker_60_4",
         "split_abelian_twin_dekker_60_4",
         "split_conformal_abelian_dekker_60_4",
     ):
@@ -2767,6 +2796,8 @@ class GradedGaugeBPETransformer124M(nn.Module):
             cum_clocks.append(torch.zeros((batch_size, H), device=device, dtype=torch.float32))
             if is_twin:
                 gl = torch.zeros((batch_size, H_gr, 2 * n_na_b), device=device, dtype=torch.float32)
+            elif self.cfg.role3_mode == "geope_additive":
+                gl = torch.zeros((batch_size, H_gr, n_na_b, 3), device=device, dtype=torch.float32)
             else:
                 gl = torch.zeros((batch_size, H_gr, n_na_b, 4), device=device, dtype=torch.float32)
                 gl[..., 0] = 1.0

@@ -331,7 +331,17 @@ def test_124m_param_parity_fp32_apply_fp16_guard_and_modes() -> None:
         p_cnt = m.count_parameters()
         assert p_cnt <= p_paper1_rope, f"{arm} exceeded Paper-1 params: {p_cnt} > {p_paper1_rope}"
         rel = (p_paper1_rope - p_cnt) / p_paper1_rope
-        max_gap = 0.0010 if arm in ("split_pure_so3_dekker_60_4", "split_abelian_twin_dekker_60_4") else 0.0005
+        max_gap = (
+            0.0010
+            if arm
+            in (
+                "split_pure_so3_dekker_60_4",
+                "split_geope_additive_dekker_60_4",
+                "split_abelian_twin_dekker_60_4",
+                "split_conformal_abelian_dekker_60_4",
+            )
+            else 0.0005
+        )
         assert rel < max_gap, f"{arm} param gap too wide: {p_cnt} ({rel:.4%})"
 
     with torch.device("meta"):

@@ -499,11 +499,129 @@ def format_stage4_report(res: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+@app.function(image=image, gpu="H100", timeout=900)
+def run_v12_fused_decode_bench() -> Dict[str, Any]:
+    """V12-3: Verify GPU fp32 fused T=1 Triton decode parity & benchmark unfused vs fused CUDAGraph decode."""
+    import gauge_rope.graded_gqa_128 as g128
+
+    t_start = time.time()
+    torch.set_float32_matmul_precision("high")
+    gpu_name = torch.cuda.get_device_name(0)
+    print(f"Running V12-3 Fused T=1 Decode Audit & Benchmark on {gpu_name}...", flush=True)
+
+    # 1. Exact GPU fp32 parity: parallel prefill vs unfused T=1 vs fused Triton vs fused Triton+InProj (16:4 & 16:8)
+    parity: Dict[str, Any] = {}
+    for tag, n_kv, n_v, n_ab in (("16_4", 4, 1, 2), ("16_8", 8, 1, 5)):
+        torch.manual_seed(2026 + n_kv)
+        cfg_mini = g128.GradedGQA128Config(
+            vocab_size=512, d_model=1024, n_heads=8, n_kv_heads=n_kv, n_layers=2,
+            base_d_ff=1024, n_vault=n_v, n_abelian=n_ab, d_gate_ema=32, split_bf16=False, param_match=False,
+        )
+        m = g128.GradedGQA128Transformer(cfg_mini, arm="graded_gqa_so3_124_4").to(device="cuda", dtype=torch.float32).eval()
+        seq = torch.randint(5, 400, (2, 32), device="cuda")
+        with torch.no_grad():
+            full_lg, _, _ = m(seq)
+
+            def _run_dec(fused: bool, fuse_proj: bool) -> torch.Tensor:
+                m.set_fused_decode(enabled=fused, fuse_in_proj=fuse_proj)
+                c = m.init_kv_cache(2, 36, device="cuda", dtype=torch.float32)
+                outs = [m.forward_with_kv_cache(seq[:, :16], c, return_all_logits=True)]
+                for t in range(16, 32):
+                    pt = torch.tensor([t], device="cuda", dtype=torch.int64)
+                    outs.append(
+                        m.forward_with_kv_cache(seq[:, t : t + 1], c, return_all_logits=False, pos_tensor=pt, fixed_kv_len=t + 1)
+                    )
+                return torch.cat(outs, dim=1)
+
+            lg_unfused = _run_dec(False, False)
+            lg_fused = _run_dec(True, False)
+            lg_fused_proj = _run_dec(True, True)
+            scale = max(1e-6, float(full_lg.abs().max().item()))
+            parity[tag] = {
+                "unfused_vs_prefill_rel": round(float((lg_unfused - full_lg).abs().max().item()) / scale, 8),
+                "fused_vs_prefill_rel": round(float((lg_fused - full_lg).abs().max().item()) / scale, 8),
+                "fused_inproj_vs_prefill_rel": round(float((lg_fused_proj - full_lg).abs().max().item()) / scale, 8),
+                "fused_vs_unfused_rel": round(float((lg_fused - lg_unfused).abs().max().item()) / scale, 8),
+                "fused_inproj_vs_unfused_rel": round(float((lg_fused_proj - lg_unfused).abs().max().item()) / scale, 8),
+            }
+            print(f"  [Parity {tag}] {parity[tag]}", flush=True)
+            assert parity[tag]["fused_vs_unfused_rel"] < 1e-4, f"Fused decode parity fail: {parity[tag]}"
+            assert parity[tag]["fused_inproj_vs_unfused_rel"] < 1e-4, f"Fused+inproj parity fail: {parity[tag]}"
+        del m
+        torch.cuda.empty_cache()
+
+    # 2. Same-GPU H100 CUDAGraph T=1 decode benchmark at 1.17B (16:4) and 1.22B (16:8)
+    benches: Dict[str, Any] = {}
+    for tag, n_kv, n_v, n_ab in (("16_4", 4, 1, 2), ("16_8", 8, 1, 5)):
+        cfg = g128.GradedGQA128Config(
+            vocab_size=50304, d_model=2048, n_heads=16, n_kv_heads=n_kv, n_layers=24,
+            base_d_ff=5504, n_vault=n_v, n_abelian=n_ab, d_gate_ema=32, rope_base=500_000.0,
+            split_bf16=True, vault_lambda=5e-4, param_match=True,
+        )
+        res_cfg: Dict[str, Any] = {}
+
+        # Standard GQA RoPE baseline
+        torch.manual_seed(0)
+        m_rope = g128.GradedGQA128Transformer(cfg, arm="standard_gqa_rope").to(device="cuda", dtype=torch.bfloat16)
+        res_cfg["standard_gqa_rope"] = {
+            "params": m_rope.count_parameters(),
+            "d_ff": m_rope.d_ff,
+            "decode_kv4096_B1": _bench_cudagraph_decode(m_rope, batch_size=1, kv_len=4096, n_steps=200),
+            "decode_kv4096_B32": _bench_cudagraph_decode(m_rope, batch_size=32, kv_len=4096, n_steps=200),
+        }
+        del m_rope
+        torch.cuda.empty_cache()
+
+        # Graded GQA SO(3): unfused vs fused Triton vs fused Triton + fused in-proj
+        torch.manual_seed(0)
+        m_gr = g128.GradedGQA128Transformer(cfg, arm="graded_gqa_so3_124_4").to(device="cuda", dtype=torch.bfloat16)
+        n_p, d_ff = m_gr.count_parameters(), m_gr.d_ff
+        for mode_name, fused, fuse_proj in (
+            ("graded_unfused", False, False),
+            ("graded_fused_triton", True, False),
+            ("graded_fused_triton_inproj", True, True),
+        ):
+            m_gr.set_fused_decode(enabled=fused, fuse_in_proj=fuse_proj)
+            res_cfg[mode_name] = {
+                "params": n_p,
+                "d_ff": d_ff,
+                "decode_kv4096_B1": _bench_cudagraph_decode(m_gr, batch_size=1, kv_len=4096, n_steps=200),
+                "decode_kv4096_B32": _bench_cudagraph_decode(m_gr, batch_size=32, kv_len=4096, n_steps=200),
+            }
+            r1 = res_cfg[mode_name]["decode_kv4096_B1"]["cudagraph_tok_per_sec"] / res_cfg["standard_gqa_rope"]["decode_kv4096_B1"]["cudagraph_tok_per_sec"]
+            r32 = res_cfg[mode_name]["decode_kv4096_B32"]["cudagraph_tok_per_sec"] / res_cfg["standard_gqa_rope"]["decode_kv4096_B32"]["cudagraph_tok_per_sec"]
+            print(
+                f"  [{tag} {mode_name:26s}] B1={res_cfg[mode_name]['decode_kv4096_B1']['cudagraph_tok_per_sec']:.1f} ({r1:.3f}x) | "
+                f"B32={res_cfg[mode_name]['decode_kv4096_B32']['cudagraph_tok_per_sec']:.1f} ({r32:.3f}x)",
+                flush=True,
+            )
+        del m_gr
+        torch.cuda.empty_cache()
+        benches[tag] = res_cfg
+
+    wall_sec = round(time.time() - t_start, 2)
+    return {
+        "gpu": gpu_name,
+        "wall_sec": wall_sec,
+        "estimated_h100_usd": round(wall_sec * H100_RATE_PER_SEC, 4),
+        "fused_decode_fp32_parity": parity,
+        "decode_benchmarks": benches,
+    }
+
+
 @app.local_entrypoint()
-def main() -> None:
-    res = run_stage4_gqa_1p25b_bench.remote()
+def main(mode: str = "full") -> None:
     out_dir = _REPO_DIR / "results"
     out_dir.mkdir(parents=True, exist_ok=True)
+    if mode == "v12-decode":
+        res = run_v12_fused_decode_bench.remote()
+        out_json = out_dir / "stage4_v12_fused_decode_h100_bench.json"
+        out_json.write_text(json.dumps(res, indent=2))
+        print(json.dumps(res, indent=2), flush=True)
+        print(f"Saved -> {out_json}", flush=True)
+        return
+
+    res = run_stage4_gqa_1p25b_bench.remote()
     out_json = out_dir / "stage4_gqa_1p25b_h100_bench.json"
     out_md = out_dir / "SUMMARY_STAGE4_GQA_1P25B.md"
     out_json.write_text(json.dumps(res, indent=2))

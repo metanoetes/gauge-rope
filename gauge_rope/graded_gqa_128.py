@@ -1,7 +1,8 @@
 """Stage 4: 1.25B-Scale Grouped-Query Attention (`d_head = 128`, `124+4` Dekker) Graded Fiber `SO(3)⊕1` Transformer.
 
 Implements micro-tiled `d_head = 128` GQA Triton kernels (`TILE_NB = 8` loop over `31` pure `SO(3)⊕1` blocks
-to eliminate `NA_LANES = 32` register spilling) inside 100% unmodified Hopper cuDNN FlashAttention-3:
+to eliminate `NA_LANES = 32` register spilling) plus fused `T = 1` decode step kernels inside 100% unmodified
+standard scaled dot-product attention / FlashAttention:
 
 1. **Exact GQA Group-Shared Relative Gauge Invariance (`H_q = G * H_kv`):**
    All `G` query heads in KV group `hk` share `(G_{t,hk}, c_{t,hk})`, so
@@ -788,6 +789,359 @@ if HAS_TRITON:
                 tl.store(DGL_ptr + g_off + 2, dg2, mask=mask_nb)
                 tl.store(DGL_ptr + g_off + 3, dg3, mask=mask_nb)
 
+    @triton.jit
+    def _graded_gqa128_decode_step_qkv_kernel(
+        QKV_ptr,
+        U_ptr,
+        AXIS_ptr,
+        EMA_ptr,
+        CLK_ptr,
+        GL_ptr,
+        GAMMA_L_ptr,
+        ALPHA_ptr,
+        EPS_L_ptr,
+        ETA_ptr,
+        F_ptr,
+        POS_ptr,
+        Q_ptr,
+        KC_ptr,
+        VC_ptr,
+        stride_qb,
+        stride_ub,
+        stride_ab,
+        stride_kcb,
+        stride_kch,
+        stride_kct,
+        stride_vcb,
+        stride_vch,
+        stride_vct,
+        H_KV: tl.constexpr,
+        G: tl.constexpr,
+        N_VAULT: tl.constexpr,
+        N_ABELIAN: tl.constexpr,
+        D_G: tl.constexpr,
+        DG_BLOCK: tl.constexpr,
+        max_gamma,
+        vault_lambda,
+        scale_q,
+        s_bf16,
+        z_scale,
+        SPLIT_BF16: tl.constexpr,
+        VAULT_DEKKER: tl.constexpr,
+    ):
+        """Fused CUDAGraph-safe `T = 1` decode kernel: EMA + novelty + clock + Dekker + Cayley + quat_mul + QKV + KV scatter."""
+        pid_bhk = tl.program_id(0).to(tl.int64)
+        b = pid_bhk // H_KV
+        hk = pid_bhk % H_KV
+        H_Q: tl.constexpr = H_KV * G
+        H_ACT: tl.constexpr = H_KV - N_VAULT
+        H_NA: tl.constexpr = H_KV - N_VAULT - N_ABELIAN
+
+        pos = tl.load(POS_ptr).to(tl.int64)
+        row_qkv = b * stride_qb
+        kc_row = b * stride_kcb + hk * stride_kch + pos * stride_kct
+        vc_row = b * stride_vcb + hk * stride_vch + pos * stride_vct
+        clk_idx = b * H_KV + hk
+
+        # --- Role 1: Vault (hk < N_VAULT) ---
+        if hk < N_VAULT:
+            offs_p = tl.arange(0, 64).to(tl.int64)
+            p2 = 2 * offs_p
+            is_content_qk = offs_p < 62
+            is_hi_pair = offs_p == 62
+            if VAULT_DEKKER:
+                c_new = tl.load(CLK_ptr + clk_idx).to(tl.float32) + 1.0
+                tl.store(CLK_ptr + clk_idx, c_new)
+                z_full = (vault_lambda * c_new) * z_scale
+                if SPLIT_BF16:
+                    z_hi = z_full.to(tl.bfloat16).to(tl.float32)
+                    z_lo = (z_full - z_hi).to(tl.bfloat16).to(tl.float32)
+                else:
+                    z_hi = z_full
+                    z_lo = 0.0
+                z_pair = tl.where(
+                    is_hi_pair,
+                    tl.zeros([64], dtype=tl.float32) + z_hi,
+                    tl.zeros([64], dtype=tl.float32) + z_lo,
+                )
+                s_val = tl.zeros([64], dtype=tl.float32) + s_bf16
+            else:
+                z_pair = tl.zeros([64], dtype=tl.float32)
+                s_val = tl.zeros([64], dtype=tl.float32)
+
+            k_in = row_qkv + (124 * H_Q + hk * 124) + p2
+            k0 = tl.load(QKV_ptr + k_in, mask=is_content_qk, other=0.0).to(tl.float32)
+            k1 = tl.load(QKV_ptr + k_in + 1, mask=is_content_qk, other=0.0).to(tl.float32)
+            tl.store(KC_ptr + kc_row + p2, tl.where(is_content_qk, k0, s_val))
+            tl.store(KC_ptr + kc_row + p2 + 1, tl.where(is_content_qk, k1, z_pair))
+
+            v_in = row_qkv + (124 * (H_Q + H_KV) + hk * 128) + p2
+            v0 = tl.load(QKV_ptr + v_in).to(tl.float32)
+            v1 = tl.load(QKV_ptr + v_in + 1).to(tl.float32)
+            tl.store(VC_ptr + vc_row + p2, v0)
+            tl.store(VC_ptr + vc_row + p2 + 1, v1)
+
+            for g_i in tl.static_range(G):
+                hq = hk * G + g_i
+                q_in = row_qkv + hq * 124 + p2
+                q_out = (b * H_Q + hq) * 128 + p2
+                q0 = tl.load(QKV_ptr + q_in, mask=is_content_qk, other=0.0).to(tl.float32)
+                q1 = tl.load(QKV_ptr + q_in + 1, mask=is_content_qk, other=0.0).to(tl.float32)
+                tl.store(Q_ptr + q_out, tl.where(is_content_qk, q0 * scale_q, -z_pair))
+                tl.store(Q_ptr + q_out + 1, tl.where(is_content_qk, q1 * scale_q, s_val))
+        else:
+            # Active KV groups: fused EMA novelty update + semantic clock increment
+            ha = hk - N_VAULT
+            offs_dg = tl.arange(0, DG_BLOCK).to(tl.int64)
+            mask_dg = offs_dg < D_G
+            u_off = b * stride_ub + ha * D_G + offs_dg
+            ema_off = (b * H_ACT + ha) * D_G + offs_dg
+
+            u = tl.load(U_ptr + u_off, mask=mask_dg, other=0.0).to(tl.float32)
+            u_norm = u / tl.maximum(tl.sqrt(tl.sum(u * u, axis=0)), 1e-6)
+            s_prev = tl.load(EMA_ptr + ema_off, mask=mask_dg, other=0.0).to(tl.float32)
+            s_norm = s_prev / tl.sqrt(tl.sum(s_prev * s_prev, axis=0) + 1e-6)
+            nov = tl.minimum(tl.maximum(1.0 - tl.sum(u_norm * s_norm, axis=0), 0.0), 2.0)
+
+            gamma = max_gamma * tl.sigmoid(tl.load(GAMMA_L_ptr + ha).to(tl.float32))
+            s_new = gamma * s_prev + (1.0 - gamma) * u_norm
+            tl.store(EMA_ptr + ema_off, s_new, mask=mask_dg)
+
+            a_val = tl.load(ALPHA_ptr + ha).to(tl.float32)
+            kappa = tl.where(a_val > 20.0, a_val, tl.log(1.0 + tl.exp(a_val)))
+            eps_v = tl.sigmoid(tl.load(EPS_L_ptr + ha).to(tl.float32))
+            kn = kappa * nov
+            e2 = tl.exp(-2.0 * kn)
+            th = (1.0 - e2) / (1.0 + e2)
+            g_val = eps_v + (1.0 - eps_v) * th
+
+            c_new = tl.load(CLK_ptr + clk_idx).to(tl.float32) + g_val
+            tl.store(CLK_ptr + clk_idx, c_new)
+
+            eta_v = tl.load(ETA_ptr + ha).to(tl.float32)
+            lam = tl.where(eta_v > 20.0, eta_v, tl.log(1.0 + tl.exp(eta_v)))
+            z_full = (lam * c_new) * z_scale
+            if SPLIT_BF16:
+                z_hi = z_full.to(tl.bfloat16).to(tl.float32)
+                z_lo = (z_full - z_hi).to(tl.bfloat16).to(tl.float32)
+            else:
+                z_hi = z_full
+                z_lo = 0.0
+
+            # --- Role 2: Pure Paper-1 Abelian SO(2) + 124+4 Dekker ---
+            if hk < (N_VAULT + N_ABELIAN):
+                offs_p = tl.arange(0, 64).to(tl.int64)
+                p2 = 2 * offs_p
+                is_content_qk = offs_p < 62
+                is_hi_pair = offs_p == 62
+                z_pair = tl.where(
+                    is_hi_pair,
+                    tl.zeros([64], dtype=tl.float32) + z_hi,
+                    tl.zeros([64], dtype=tl.float32) + z_lo,
+                )
+                s_val = tl.zeros([64], dtype=tl.float32) + s_bf16
+
+                freq = tl.load(F_ptr + offs_p).to(tl.float32)
+                phi = c_new * freq
+                cos_p = tl.cos(phi)
+                sin_p = tl.sin(phi)
+
+                k_in = row_qkv + (124 * H_Q + hk * 124) + p2
+                k0 = tl.load(QKV_ptr + k_in, mask=is_content_qk, other=0.0).to(tl.float32)
+                k1 = tl.load(QKV_ptr + k_in + 1, mask=is_content_qk, other=0.0).to(tl.float32)
+                tl.store(KC_ptr + kc_row + p2, tl.where(is_content_qk, k0 * cos_p - k1 * sin_p, s_val))
+                tl.store(KC_ptr + kc_row + p2 + 1, tl.where(is_content_qk, k0 * sin_p + k1 * cos_p, z_pair))
+
+                v_in = row_qkv + (124 * (H_Q + H_KV) + hk * 128) + p2
+                v0 = tl.load(QKV_ptr + v_in).to(tl.float32)
+                v1 = tl.load(QKV_ptr + v_in + 1).to(tl.float32)
+                tl.store(VC_ptr + vc_row + p2, v0 * cos_p + v1 * sin_p)
+                tl.store(VC_ptr + vc_row + p2 + 1, -v0 * sin_p + v1 * cos_p)
+
+                for g_i in tl.static_range(G):
+                    hq = hk * G + g_i
+                    q_in = row_qkv + hq * 124 + p2
+                    q_out = (b * H_Q + hq) * 128 + p2
+                    q0 = tl.load(QKV_ptr + q_in, mask=is_content_qk, other=0.0).to(tl.float32)
+                    q1 = tl.load(QKV_ptr + q_in + 1, mask=is_content_qk, other=0.0).to(tl.float32)
+                    qc0 = (q0 * cos_p - q1 * sin_p) * scale_q
+                    qc1 = (q0 * sin_p + q1 * cos_p) * scale_q
+                    tl.store(Q_ptr + q_out, tl.where(is_content_qk, qc0, -z_pair))
+                    tl.store(Q_ptr + q_out + 1, tl.where(is_content_qk, qc1, s_val))
+            else:
+                # --- Role 3: 100%-Pure 31-Block SO(3)+1 (single-warp 32-lane vectorized) + 124+4 Dekker ---
+                offs_2 = tl.arange(0, 2).to(tl.int64)
+                ch_tail = 124 + 2 * offs_2
+                z_tail = tl.where(
+                    offs_2 == 0,
+                    tl.zeros([2], dtype=tl.float32) + z_hi,
+                    tl.zeros([2], dtype=tl.float32) + z_lo,
+                )
+                s_tail = tl.zeros([2], dtype=tl.float32) + s_bf16
+
+                tl.store(KC_ptr + kc_row + ch_tail, s_tail)
+                tl.store(KC_ptr + kc_row + ch_tail + 1, z_tail)
+
+                v_tail_in = row_qkv + (124 * (H_Q + H_KV) + hk * 128) + ch_tail
+                vt0 = tl.load(QKV_ptr + v_tail_in).to(tl.float32)
+                vt1 = tl.load(QKV_ptr + v_tail_in + 1).to(tl.float32)
+                tl.store(VC_ptr + vc_row + ch_tail, vt0)
+                tl.store(VC_ptr + vc_row + ch_tail + 1, vt1)
+
+                for g_i in tl.static_range(G):
+                    hq = hk * G + g_i
+                    q_out_tail = (b * H_Q + hq) * 128 + ch_tail
+                    tl.store(Q_ptr + q_out_tail, -z_tail)
+                    tl.store(Q_ptr + q_out_tail + 1, s_tail)
+
+                h_na = hk - (N_VAULT + N_ABELIAN)
+                offs_nb = tl.arange(0, 32).to(tl.int64)
+                mask_nb = offs_nb < 31
+                ch_nb = offs_nb * 4
+
+                ax_off = b * stride_ab + (h_na * 31 + offs_nb) * 3
+                w0 = tl.load(AXIS_ptr + ax_off + 0, mask=mask_nb, other=0.0).to(tl.float32) * g_val
+                w1 = tl.load(AXIS_ptr + ax_off + 1, mask=mask_nb, other=0.0).to(tl.float32) * g_val
+                w2 = tl.load(AXIS_ptr + ax_off + 2, mask=mask_nb, other=0.0).to(tl.float32) * g_val
+
+                # Conformal quaternion Cayley Cay_H(w/2)
+                qr2 = 0.25 * (w0 * w0 + w1 * w1 + w2 * w2)
+                inv_d = 1.0 / (1.0 + qr2)
+                u0 = (1.0 - qr2) * inv_d
+                u1 = w0 * inv_d
+                u2 = w1 * inv_d
+                u3 = w2 * inv_d
+
+                g_off = ((b * H_NA + h_na) * 31 + offs_nb) * 4
+                gp0 = tl.load(GL_ptr + g_off + 0, mask=mask_nb, other=1.0).to(tl.float32)
+                gp1 = tl.load(GL_ptr + g_off + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                gp2 = tl.load(GL_ptr + g_off + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                gp3 = tl.load(GL_ptr + g_off + 3, mask=mask_nb, other=0.0).to(tl.float32)
+
+                gn0, gn1, gn2, gn3 = _qmul_gqa_inline(u0, u1, u2, u3, gp0, gp1, gp2, gp3)
+                inv_n = 1.0 / tl.sqrt(tl.maximum(gn0 * gn0 + gn1 * gn1 + gn2 * gn2 + gn3 * gn3, 1e-16))
+                g0 = gn0 * inv_n
+                g1 = gn1 * inv_n
+                g2 = gn2 * inv_n
+                g3 = gn3 * inv_n
+
+                tl.store(GL_ptr + g_off + 0, g0, mask=mask_nb)
+                tl.store(GL_ptr + g_off + 1, g1, mask=mask_nb)
+                tl.store(GL_ptr + g_off + 2, g2, mask=mask_nb)
+                tl.store(GL_ptr + g_off + 3, g3, mask=mask_nb)
+
+                # K inverse sandwich -> scatter directly into k_cache
+                k_in_nb = row_qkv + (124 * H_Q + hk * 124) + ch_nb
+                nk0 = tl.load(QKV_ptr + k_in_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
+                nk1 = tl.load(QKV_ptr + k_in_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                nk2 = tl.load(QKV_ptr + k_in_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                nk3 = tl.load(QKV_ptr + k_in_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
+                kr0, kr1, kr2, kr3 = _qact_gqa_inline(g0, -g1, -g2, -g3, nk0, nk1, nk2, nk3)
+                tl.store(KC_ptr + kc_row + ch_nb + 0, kr0, mask=mask_nb)
+                tl.store(KC_ptr + kc_row + ch_nb + 1, kr1, mask=mask_nb)
+                tl.store(KC_ptr + kc_row + ch_nb + 2, kr2, mask=mask_nb)
+                tl.store(KC_ptr + kc_row + ch_nb + 3, kr3, mask=mask_nb)
+
+                # V inverse sandwich -> scatter directly into v_cache
+                v_in_nb = row_qkv + (124 * (H_Q + H_KV) + hk * 128) + ch_nb
+                nv0 = tl.load(QKV_ptr + v_in_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
+                nv1 = tl.load(QKV_ptr + v_in_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                nv2 = tl.load(QKV_ptr + v_in_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                nv3 = tl.load(QKV_ptr + v_in_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
+                vr0, vr1, vr2, vr3 = _qact_gqa_inline(g0, -g1, -g2, -g3, nv0, nv1, nv2, nv3)
+                tl.store(VC_ptr + vc_row + ch_nb + 0, vr0, mask=mask_nb)
+                tl.store(VC_ptr + vc_row + ch_nb + 1, vr1, mask=mask_nb)
+                tl.store(VC_ptr + vc_row + ch_nb + 2, vr2, mask=mask_nb)
+                tl.store(VC_ptr + vc_row + ch_nb + 3, vr3, mask=mask_nb)
+
+                # All G query heads reuse g0..g3 in registers
+                for g_i in tl.static_range(G):
+                    hq = hk * G + g_i
+                    q_in_nb = row_qkv + hq * 124 + ch_nb
+                    q_out_nb = (b * H_Q + hq) * 128 + ch_nb
+                    nq0 = tl.load(QKV_ptr + q_in_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
+                    nq1 = tl.load(QKV_ptr + q_in_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                    nq2 = tl.load(QKV_ptr + q_in_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                    nq3 = tl.load(QKV_ptr + q_in_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
+                    qr0, qr1, qr2, qr3 = _qact_gqa_inline(g0, -g1, -g2, -g3, nq0, nq1, nq2, nq3)
+                    tl.store(Q_ptr + q_out_nb + 0, qr0 * scale_q, mask=mask_nb)
+                    tl.store(Q_ptr + q_out_nb + 1, qr1 * scale_q, mask=mask_nb)
+                    tl.store(Q_ptr + q_out_nb + 2, qr2 * scale_q, mask=mask_nb)
+                    tl.store(Q_ptr + q_out_nb + 3, qr3 * scale_q, mask=mask_nb)
+
+    @triton.jit
+    def _graded_gqa128_decode_out_kernel(
+        X_ptr,
+        GL_ptr,
+        CLK_ptr,
+        F_ptr,
+        Y_ptr,
+        H_KV: tl.constexpr,
+        G: tl.constexpr,
+        N_VAULT: tl.constexpr,
+        N_ABELIAN: tl.constexpr,
+    ):
+        """Specialized `T = 1` output un-rotation `(B, H_Q, 1, 128) -> (B, 1, H_Q*128)` (zero BLOCK_T waste)."""
+        pid_bhk = tl.program_id(0).to(tl.int64)
+        b = pid_bhk // H_KV
+        hk = pid_bhk % H_KV
+        H_Q: tl.constexpr = H_KV * G
+        H_NA: tl.constexpr = H_KV - N_VAULT - N_ABELIAN
+
+        if hk < N_VAULT:
+            offs_p = tl.arange(0, 64).to(tl.int64)
+            p2 = 2 * offs_p
+            for g_i in tl.static_range(G):
+                hq = hk * G + g_i
+                off = (b * H_Q + hq) * 128 + p2
+                tl.store(Y_ptr + off, tl.load(X_ptr + off).to(tl.float32))
+                tl.store(Y_ptr + off + 1, tl.load(X_ptr + off + 1).to(tl.float32))
+        elif hk < (N_VAULT + N_ABELIAN):
+            offs_p = tl.arange(0, 64).to(tl.int64)
+            p2 = 2 * offs_p
+            c = tl.load(CLK_ptr + b * H_KV + hk).to(tl.float32)
+            freq = tl.load(F_ptr + offs_p).to(tl.float32)
+            phi = c * freq
+            cos_p = tl.cos(phi)
+            sin_p = tl.sin(phi)
+            for g_i in tl.static_range(G):
+                hq = hk * G + g_i
+                off = (b * H_Q + hq) * 128 + p2
+                x0 = tl.load(X_ptr + off).to(tl.float32)
+                x1 = tl.load(X_ptr + off + 1).to(tl.float32)
+                tl.store(Y_ptr + off, x0 * cos_p - x1 * sin_p)
+                tl.store(Y_ptr + off + 1, x0 * sin_p + x1 * cos_p)
+        else:
+            offs_2 = tl.arange(0, 2).to(tl.int64)
+            ch_tail = 124 + 2 * offs_2
+            for g_i in tl.static_range(G):
+                hq = hk * G + g_i
+                off_t = (b * H_Q + hq) * 128 + ch_tail
+                tl.store(Y_ptr + off_t, tl.load(X_ptr + off_t).to(tl.float32))
+                tl.store(Y_ptr + off_t + 1, tl.load(X_ptr + off_t + 1).to(tl.float32))
+
+            h_na = hk - (N_VAULT + N_ABELIAN)
+            offs_nb = tl.arange(0, 32).to(tl.int64)
+            mask_nb = offs_nb < 31
+            ch_nb = offs_nb * 4
+            g_off = ((b * H_NA + h_na) * 31 + offs_nb) * 4
+            g0 = tl.load(GL_ptr + g_off + 0, mask=mask_nb, other=1.0).to(tl.float32)
+            g1 = tl.load(GL_ptr + g_off + 1, mask=mask_nb, other=0.0).to(tl.float32)
+            g2 = tl.load(GL_ptr + g_off + 2, mask=mask_nb, other=0.0).to(tl.float32)
+            g3 = tl.load(GL_ptr + g_off + 3, mask=mask_nb, other=0.0).to(tl.float32)
+            for g_i in tl.static_range(G):
+                hq = hk * G + g_i
+                off_nb = (b * H_Q + hq) * 128 + ch_nb
+                nx0 = tl.load(X_ptr + off_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
+                nx1 = tl.load(X_ptr + off_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                nx2 = tl.load(X_ptr + off_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                nx3 = tl.load(X_ptr + off_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
+                ny0, ny1, ny2, ny3 = _qact_gqa_inline(g0, g1, g2, g3, nx0, nx1, nx2, nx3)
+                tl.store(Y_ptr + off_nb + 0, ny0, mask=mask_nb)
+                tl.store(Y_ptr + off_nb + 1, ny1, mask=mask_nb)
+                tl.store(Y_ptr + off_nb + 2, ny2, mask=mask_nb)
+                tl.store(Y_ptr + off_nb + 3, ny3, mask=mask_nb)
+
 
 # ---------------------------------------------------------------------------
 # 2. Torch Custom Ops + Exact Pure-PyTorch CPU/Reference Fallbacks
@@ -1442,6 +1796,8 @@ class GradedGaugeGQAAttention128(nn.Module):
         self.split_bf16 = bool(split_bf16)
         self.vault_lambda = float(vault_lambda)
         self.max_gamma = 0.95
+        self.use_fused_decode_triton = True
+        self._fused_in_proj_w: Optional[torch.Tensor] = None
 
         # Compact fused QKV: 124*H_q + 124*H_kv + 128*H_kv (zero dead weights!)
         self.qkv_compact = nn.Linear(d_model, 124 * n_heads + 252 * n_kv_heads, bias=False)
@@ -1554,6 +1910,15 @@ class GradedGaugeGQAAttention128(nn.Module):
             }
         return out, diag
 
+    def prepare_fused_decode_proj(self) -> None:
+        """Cache single eval-time `[qkv_compact; u_proj; axis_proj]` weight matrix (zero state_dict changes)."""
+        self._fused_in_proj_w = torch.cat(
+            [self.qkv_compact.weight.detach(), self.u_proj.weight.detach(), self.axis_proj.weight.detach()], dim=0
+        ).contiguous()
+
+    def clear_fused_decode_proj(self) -> None:
+        self._fused_in_proj_w = None
+
     def forward_with_kv_cache(
         self,
         x: torch.Tensor,
@@ -1571,10 +1936,10 @@ class GradedGaugeGQAAttention128(nn.Module):
         H_q = self.n_heads
         H_kv = self.n_kv_heads
         dt = k_cache.dtype
-        qkv_compact = self.qkv_compact(x)
 
         if T > 1:
             assert pos_tensor is None and start_pos == 0, "Multi-token prefill requires start_pos == 0"
+            qkv_compact = self.qkv_compact(x)
             clock, lam, g_act, last_ema = self._compute_clocks_and_lams(x)
             ema_state.copy_(last_ema)
             clock_state.copy_(clock[:, :, -1])
@@ -1597,7 +1962,87 @@ class GradedGaugeGQAAttention128(nn.Module):
             )
             return self.o_proj(y.to(x.dtype))
 
-        # --- T == 1 CUDAGraph-safe decode step (zero .item() host syncs!) ---
+        # --- T == 1 CUDAGraph-safe fused Triton decode path (zero .item() host syncs!) ---
+        if HAS_TRITON and x.is_cuda and self.use_fused_decode_triton:
+            x0 = x[:, 0, :]
+            if self._fused_in_proj_w is not None:
+                d_qkv = 124 * H_q + 252 * H_kv
+                d_u = self.n_active * self.d_gate
+                fused = F.linear(x0, self._fused_in_proj_w)
+                qkv_2d = fused[:, :d_qkv]
+                u_2d = fused[:, d_qkv : d_qkv + d_u]
+                ax_2d = fused[:, d_qkv + d_u :]
+            else:
+                qkv_2d = self.qkv_compact(x0)
+                u_2d = self.u_proj(x0)
+                ax_2d = self.axis_proj(x0)
+
+            pos_dev = pos_tensor if pos_tensor is not None else torch.tensor([start_pos], device=x.device, dtype=torch.int64)
+            q_out = torch.empty((B, H_q, 1, 128), device=x.device, dtype=dt)
+            dg_block = triton.next_power_of_2(self.d_gate)
+            _graded_gqa128_decode_step_qkv_kernel[(B * H_kv,)](
+                qkv_2d,
+                u_2d,
+                ax_2d,
+                ema_state,
+                clock_state,
+                gl_state,
+                self.gamma_logit,
+                self.alpha,
+                self.eps_logit,
+                self.eta,
+                self.inv_freq,
+                pos_dev,
+                q_out,
+                k_cache,
+                v_cache,
+                qkv_2d.stride(0),
+                u_2d.stride(0),
+                ax_2d.stride(0),
+                k_cache.stride(0),
+                k_cache.stride(1),
+                k_cache.stride(2),
+                v_cache.stride(0),
+                v_cache.stride(1),
+                v_cache.stride(2),
+                H_KV=H_kv,
+                G=self.n_rep,
+                N_VAULT=self.n_vault,
+                N_ABELIAN=self.n_abelian,
+                D_G=self.d_gate,
+                DG_BLOCK=dg_block,
+                max_gamma=self.max_gamma,
+                vault_lambda=self.vault_lambda,
+                scale_q=Q_SCALE_124_TO_128,
+                s_bf16=S_BF16_128,
+                z_scale=Z_SCALE_128,
+                SPLIT_BF16=self.split_bf16,
+                VAULT_DEKKER=(self.vault_lambda > 0.0),
+            )
+            kv_end = (
+                fixed_kv_len
+                if fixed_kv_len is not None
+                else (int(pos_tensor.max().item()) + 1 if pos_tensor is not None else (start_pos + 1))
+            )
+            attn_out = _safe_gqa_sdpa(
+                q_out, k_cache[:, :, :kv_end, :], v_cache[:, :, :kv_end, :], is_causal=False, attn_mask=None
+            ).contiguous()
+            y = torch.empty((B, 1, H_q * 128), device=x.device, dtype=x.dtype)
+            _graded_gqa128_decode_out_kernel[(B * H_kv,)](
+                attn_out,
+                gl_state,
+                clock_state,
+                self.inv_freq,
+                y,
+                H_KV=H_kv,
+                G=self.n_rep,
+                N_VAULT=self.n_vault,
+                N_ABELIAN=self.n_abelian,
+            )
+            return self.o_proj(y)
+
+        # --- Reference eager / CPU T == 1 decode path ---
+        qkv_compact = self.qkv_compact(x)
         u_raw = self.u_proj(x[:, 0, :]).view(B, self.n_active, self.d_gate)
         u_norm = F.normalize(u_raw.float(), dim=-1, eps=1e-6)
         s_prev = ema_state
@@ -1850,6 +2295,16 @@ class GradedGQA128Transformer(nn.Module):
 
     def count_parameters(self) -> int:
         return sum(p.numel() for p in self.parameters())
+
+    def set_fused_decode(self, enabled: bool = True, fuse_in_proj: bool = False) -> None:
+        """Toggle fused `T = 1` Triton decode kernels (and optional eval-time `[qkv; u; axis]` GEMM fusion)."""
+        for blk in self.blocks:
+            if hasattr(blk.attn, "use_fused_decode_triton"):
+                blk.attn.use_fused_decode_triton = bool(enabled)
+                if enabled and fuse_in_proj:
+                    blk.attn.prepare_fused_decode_proj()
+                else:
+                    blk.attn.clear_fused_decode_proj()
 
     def init_kv_cache(
         self, batch_size: int, max_seq_len: int, device: torch.device | str, dtype: torch.dtype = torch.bfloat16

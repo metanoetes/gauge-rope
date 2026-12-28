@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Runnable <3s CPU quickstart for Non-Abelian Graded-Fiber Gauge Attention (Gauge-RoPE v1.0).
+"""Runnable <3s CPU quickstart for Non-Abelian Graded-Fiber Gauge Attention (Gauge-RoPE v1.2).
 
 Demonstrates:
-  1. Conformal double-Cayley `quat_cayley2` non-Abelian composition (U_a U_b != U_b U_a, ||U|| = 1).
+  1. Conformal quaternion Cayley `quat_cayley2` (= Cay_H(w/2)) non-Abelian composition (U_a U_b != U_b U_a, ||U|| = 1).
   2. Exact SO(3)+1 relative holonomy invariance inside unmodified dot-product attention.
   3. Layout-C `GradedGaugeBPETransformer124M` (mini CPU config) + `GradedGQA128Transformer` (d_head=128)
      forward pass and write-once KV-cache T=1 decode vs. parallel prefill parity.
@@ -19,7 +19,7 @@ from gauge_rope.layers import quat_cayley2, quat_conj, quat_mul
 def main() -> None:
     torch.manual_seed(0)
 
-    # 1. Conformal double-Cayley SO(3) non-commutativity & exact unit norm
+    # 1. Conformal quaternion Cayley SO(3) non-commutativity & exact unit norm
     w_a = torch.tensor([0.9, 0.0, 0.0])  # rotation around x-axis
     w_b = torch.tensor([0.0, 0.9, 0.0])  # rotation around y-axis
     u_a, u_b = quat_cayley2(w_a), quat_cayley2(w_b)

@@ -43,7 +43,7 @@ def test_conformal_abelian_exact_1d_quat_cayley2_equivalence() -> None:
     B, H, T, P = 2, 2, 24, 6
     w = torch.randn(B, H, T, P, dtype=torch.float64) * 1.3  # includes large steps testing saturation
 
-    # Path 1: 1D Conformal Double-Cayley angle cumsum
+    # Path 1: 1D Conformal Cayley restriction angle cumsum (4*atan(w/2))
     dphi = 4.0 * torch.atan(0.5 * w)
     phi = torch.cumsum(dphi, dim=2)
     c, s = torch.cos(phi), torch.sin(phi)

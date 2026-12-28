@@ -2091,6 +2091,7 @@ if HAS_MODAL:
         python_mix_frac: float = 0.0,
         force_retrain: bool = False,
         skip_bench: bool = False,
+        out_tag: str = "pilot",
     ) -> None:
         out_dir = _REPO_DIR / "results"
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -2130,7 +2131,7 @@ if HAS_MODAL:
                 arm_path = out_dir / f"{r['arm']}_124m{mix_tag}_s{r['seed']}.json"
                 arm_path.write_text(json.dumps(r, indent=2))
             seed_tag = f"s{seed_list[0]}" if len(seed_list) == 1 else f"s{'_'.join(str(s) for s in seed_list)}"
-            out_path = out_dir / f"gauge_124m_pilot{mix_tag}_{seed_tag}.json"
+            out_path = out_dir / f"gauge_124m_{out_tag}{mix_tag}_{seed_tag}.json"
             out_path.write_text(json.dumps(results, indent=2))
             print("\n=== 124M Quaternionic Gauge Summary ===")
             for r in results:
