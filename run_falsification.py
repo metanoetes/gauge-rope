@@ -33,6 +33,7 @@ from gauge_rope import (
     CausalGaugeAttentionArm,
     GaugeCausalTransformer,
     generate_a5_batch,
+    generate_a5_double_swap_batch,
     generate_a5_mqar_joint_batch,
     generate_a5_mqar_warmup_batch,
     generate_dyck2_batch,
@@ -48,6 +49,7 @@ from gauge_rope import (
 ALL_ARMS = list(VALID_MODEL_ARMS)
 ALL_TASKS = [
     "a5_compose",
+    "a5_double_swap",
     "dyck2_stack",
     "pole_overwrite",
     "semantic_offset",
@@ -66,7 +68,7 @@ def set_seed(seed: int) -> np.random.Generator:
 
 def _task_spec(task: str) -> Tuple[int, int, int]:
     """Return `(n_classes, n_heads, vocab_size)` for each benchmark."""
-    if task == "a5_compose":
+    if task in ("a5_compose", "a5_double_swap"):
         return A5_ORDER, 4, TOTAL_VOCAB
     if task == "dyck2_stack":
         return DYCK2_CLASSES, 4, TOTAL_VOCAB
@@ -86,11 +88,12 @@ def _task_spec(task: str) -> Tuple[int, int, int]:
 
 
 @torch.no_grad()
-def evaluate_a5(model: GaugeCausalTransformer, device: str, n_eval: int = 1024) -> Dict[str, Any]:
+def evaluate_a5(model: GaugeCausalTransformer, device: str, n_eval: int = 1024, double_swap: bool = False) -> Dict[str, Any]:
     model.eval()
     eval_rng = np.random.default_rng(9999)
     results: Dict[str, Any] = {}
     bs = 128
+    gen_fn = generate_a5_double_swap_batch if double_swap else generate_a5_batch
 
     specs = [
         ("id_L16", 16, 0),
@@ -105,7 +108,7 @@ def evaluate_a5(model: GaugeCausalTransformer, device: str, n_eval: int = 1024) 
         cur_bs = min(bs, max(1, n_eval))
         n_batches = max(1, (n_eval + cur_bs - 1) // cur_bs)
         for _ in range(n_batches):
-            x, y = generate_a5_batch(cur_bs, n_moves=n_moves, rng=eval_rng, filler_len=flen, device=device)
+            x, y = gen_fn(cur_bs, n_moves=n_moves, rng=eval_rng, filler_len=flen, device=device)
             logits, _ = model(x)  # final position only
             preds = logits.argmax(dim=-1)
             correct_final += int((preds == y[:, -1]).sum().item())
@@ -114,7 +117,7 @@ def evaluate_a5(model: GaugeCausalTransformer, device: str, n_eval: int = 1024) 
 
     # Diagnostic: inspect non-Abelian (j, k) vs Abelian (i) Lie algebra usage on OOD L48
     diag_rng = np.random.default_rng(7777)
-    x_d, _ = generate_a5_batch(16, n_moves=48, rng=diag_rng, filler_len=0, device=device)
+    x_d, _ = gen_fn(16, n_moves=48, rng=diag_rng, filler_len=0, device=device)
     _, diags = model(x_d, return_diagnostics=True)
     if diags and "jk_nonabelian_mag" in diags[0]:
         results["L0_i_mag"] = round(float(diags[0]["i_axis_mag"].item()), 4)
@@ -493,11 +496,12 @@ def train_and_eval_job(job: Tuple[Any, ...]) -> Dict[str, Any]:
         for pg in opt.param_groups:
             pg["lr"] = lr
 
-        if task == "a5_compose":
+        if task in ("a5_compose", "a5_double_swap"):
             # Train on lengths 4..24 with occasional identity/filler tokens (25% of batches)
             n_moves = int(rng.integers(4, 25))
             flen = int(rng.integers(0, 13)) if (step % 4 == 0) else 0
-            x, y = generate_a5_batch(batch_size, n_moves=n_moves, rng=rng, filler_len=flen, device=device)
+            gen_fn = generate_a5_double_swap_batch if task == "a5_double_swap" else generate_a5_batch
+            x, y = gen_fn(batch_size, n_moves=n_moves, rng=rng, filler_len=flen, device=device)
             logits, _ = model(x, return_all_positions=True)
             loss = F.cross_entropy(logits[:, 1:].reshape(-1, n_classes), y[:, 1:].reshape(-1))
 
@@ -650,7 +654,9 @@ def train_and_eval_job(job: Tuple[Any, ...]) -> Dict[str, Any]:
             running_loss = 0.0
 
     if task == "a5_compose":
-        metrics = evaluate_a5(model, device=device, n_eval=n_eval)
+        metrics = evaluate_a5(model, device=device, n_eval=n_eval, double_swap=False)
+    elif task == "a5_double_swap":
+        metrics = evaluate_a5(model, device=device, n_eval=n_eval, double_swap=True)
     elif task == "dyck2_stack":
         metrics = evaluate_dyck2(model, device=device, n_eval=n_eval)
     elif task == "pole_overwrite":

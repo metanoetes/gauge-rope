@@ -67,6 +67,67 @@ A5_IDENTITY = A5_GENS[0]
 A5_NUM_MOVES = 6
 
 
+def _build_a5_double_swap_gens() -> List[int]:
+    """5 order-2 double-transposition generators (180-deg rotations) generating all 60 elements of A_5."""
+    idx_map = {p: i for i, p in enumerate(A5_ELEMS)}
+    gen_perms = [
+        (0, 1, 2, 3, 4),  # 0: identity / NOOP
+        (1, 0, 3, 2, 4),  # 1: (0 1)(2 3)  order 2
+        (2, 3, 0, 1, 4),  # 2: (0 2)(1 3)  order 2
+        (0, 2, 1, 4, 3),  # 3: (1 2)(3 4)  order 2
+        (3, 1, 4, 0, 2),  # 4: (0 3)(2 4)  order 2
+        (4, 2, 1, 3, 0),  # 5: (0 4)(1 2)  order 2
+    ]
+    return [idx_map[p] for p in gen_perms]
+
+
+A5_DOUBLE_SWAP_GENS = _build_a5_double_swap_gens()
+
+
+def generate_a5_double_swap_batch(
+    batch_size: int,
+    n_moves: int,
+    rng: np.random.Generator,
+    filler_len: int = 0,
+    device: str = "cpu",
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Generate batch of A_5 composition sequences using strictly order-2 double-transposition generators.
+
+    Matches the order-2 generator structure of `s5_swap` while staying strictly inside rotational A_5 <= SO(3).
+    """
+    total_steps = n_moves + filler_len
+    seq_len = 1 + total_steps
+    xs = np.empty((batch_size, seq_len), dtype=np.int64)
+    ys = np.empty((batch_size, seq_len), dtype=np.int64)
+    xs[:, 0] = START_TOK
+    ys[:, 0] = A5_IDENTITY
+
+    for b in range(batch_size):
+        moves = rng.integers(1, A5_NUM_MOVES, size=n_moves)
+        if filler_len > 0:
+            slot_lens = _distribute_lengths(filler_len, n_moves + 1, rng)
+            toks: List[int] = [0] * int(slot_lens[0])
+            for mi in range(n_moves):
+                toks.append(int(moves[mi]))
+                if slot_lens[mi + 1] > 0:
+                    toks.extend([0] * int(slot_lens[mi + 1]))
+            tok_arr = np.array(toks[:total_steps], dtype=np.int64)
+        else:
+            tok_arr = moves
+
+        state = A5_IDENTITY
+        for t in range(total_steps):
+            tok = int(tok_arr[t])
+            xs[b, t + 1] = tok
+            state = int(A5_MUL[A5_DOUBLE_SWAP_GENS[tok], state])
+            ys[b, t + 1] = state
+
+    return (
+        torch.from_numpy(xs).to(device=device, dtype=torch.long),
+        torch.from_numpy(ys).to(device=device, dtype=torch.long),
+    )
+
+
 def generate_a5_batch(
     batch_size: int,
     n_moves: int,

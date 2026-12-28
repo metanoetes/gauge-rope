@@ -327,6 +327,170 @@ def gated_deltanet_recurrence(
     return torch.stack(outs, dim=2).to(dtype=orig_dtype)
 
 
+def deltaproduct2_recurrence(
+    q: torch.Tensor,
+    k1: torch.Tensor,
+    v1: torch.Tensor,
+    beta1: torch.Tensor,
+    k2: torch.Tensor,
+    v2: torch.Tensor,
+    beta2: torch.Tensor,
+    alpha: torch.Tensor,
+) -> torch.Tensor:
+    """Exact fp32 causal 2-reflection DeltaProduct recurrence (Siems et al., NeurIPS 2025, n_h = 2).
+
+    At each token t, applies exponential decay alpha_t in (0, 1) followed by two sequential
+    rank-1 generalized Householder delta updates (beta_{t,1}, beta_{t,2} in (0, 2)):
+        S <- alpha_t * S
+        S <- S + beta_{t,1} * (v_{t,1} - S @ k_{t,1}) @ k_{t,1}^T
+        S <- S + beta_{t,2} * (v_{t,2} - S @ k_{t,2}) @ k_{t,2}^T
+        o_t = S @ q_t
+
+    Because every SO(3) rotation factors as a product of two Householder reflections (Cartan-Dieudonne),
+    n_h = 2 strictly extends rank-1 Gated DeltaNet to rotational subgroups including A_5.
+    """
+    orig_dtype = q.dtype
+    B, H, T, Dh = q.shape
+    qf = q.float()
+    k1f, v1f = k1.float(), v1.float()
+    k2f, v2f = k2.float(), v2.float()
+    af = alpha.float().unsqueeze(-1)
+    b1f = beta1.float().unsqueeze(-1)
+    b2f = beta2.float().unsqueeze(-1)
+
+    q_steps = qf.unbind(dim=2)
+    k1_steps, v1_steps = k1f.unbind(dim=2), v1f.unbind(dim=2)
+    k2_steps, v2_steps = k2f.unbind(dim=2), v2f.unbind(dim=2)
+    a_steps = af.unbind(dim=2)
+    b1_steps, b2_steps = b1f.unbind(dim=2), b2f.unbind(dim=2)
+
+    S = torch.zeros((B, H, Dh, Dh), dtype=torch.float32, device=q.device)
+    outs = []
+    for t in range(T):
+        S = a_steps[t].unsqueeze(-1) * S
+        # Reflection 1
+        k1t = k1_steps[t]
+        sk1 = torch.matmul(S, k1t.unsqueeze(-1)).squeeze(-1)
+        S = S + (b1_steps[t] * (v1_steps[t] - sk1)).unsqueeze(-1) * k1t.unsqueeze(-2)
+        # Reflection 2
+        k2t = k2_steps[t]
+        sk2 = torch.matmul(S, k2t.unsqueeze(-1)).squeeze(-1)
+        S = S + (b2_steps[t] * (v2_steps[t] - sk2)).unsqueeze(-1) * k2t.unsqueeze(-2)
+        ot = torch.matmul(S, q_steps[t].unsqueeze(-1)).squeeze(-1)
+        outs.append(ot)
+
+    return torch.stack(outs, dim=2).to(dtype=orig_dtype)
+
+
+def path_attention_qk(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    w: torch.Tensor,
+    beta: torch.Tensor,
+    log_forget: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
+    """Exact causal PaTH Attention (Yang et al., NeurIPS 2025, arXiv:2505.16381).
+
+    Computes exact data-dependent accumulated Householder transformations on Q/K (unrotated V):
+        H_j = I - beta_j * w_j w_j^T    (||w_j|| = 1, beta_j in (0, 2))
+        s_{t,s} = (1 / sqrt(d_h)) * q_t^T (prod_{j=s+1}^{t} H_j) k_s  [+ sum_{j=s+1}^{t} log_forget_j]
+        o_t = sum_{s <= t} softmax_s(s_{t,s}) v_s
+
+    Mathematically identical to the blockwise FlashAttention PaTH kernel without matrix inversions.
+    """
+    orig_dtype = q.dtype
+    B, H, T, Dh = q.shape
+    scale = 1.0 / math.sqrt(Dh)
+    qf = q.float()
+    kf = k.float()
+    vf = v.float()
+    wf = w.float()
+    bf = beta.float()  # (B, H, T)
+    fg = torch.cumsum(log_forget.float(), dim=-1) if log_forget is not None else None  # (B, H, T) <= 0
+
+    k_state: Optional[torch.Tensor] = None  # running transformed keys (B, H, t+1, Dh)
+    outs = []
+    for t in range(T):
+        kt = kf[:, :, t : t + 1, :]  # (B, H, 1, Dh)
+        if k_state is None:
+            k_state = kt
+        else:
+            wt = wf[:, :, t : t + 1, :]                 # (B, H, 1, Dh)
+            bt = bf[:, :, t : t + 1].unsqueeze(-1)      # (B, H, 1, 1)
+            # Apply H_t = I - beta_t w_t w_t^T to all prior keys s < t
+            proj = (k_state * wt).sum(dim=-1, keepdim=True)
+            k_state = k_state - (bt * proj) * wt
+            k_state = torch.cat([k_state, kt], dim=2)
+
+        qt = qf[:, :, t : t + 1, :]  # (B, H, 1, Dh)
+        scores = (qt * k_state).sum(dim=-1) * scale  # (B, H, t+1)
+        if fg is not None:
+            scores = scores + (fg[:, :, t : t + 1] - fg[:, :, : t + 1])
+        weights = torch.softmax(scores, dim=-1)  # (B, H, t+1)
+        ot = torch.einsum("bhs,bhsd->bhd", weights, vf[:, :, : t + 1, :])
+        outs.append(ot)
+
+    return torch.stack(outs, dim=2).to(dtype=orig_dtype)
+
+
+def pairwise_additive_so3_attention(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    log_u: torch.Tensor,
+    clock: torch.Tensor,
+    lambdas: torch.Tensor,
+    query_chunk: int = 32,
+) -> torch.Tensor:
+    """Exact O(T^2) prefix-canceling commutative SO(3)+1 diagnostic attention.
+
+    For every causal pair (t, s) with s <= t, forms the exact interval Lie-algebra sum
+        Delta_{t,s} = sum_{j=s+1}^{t} log_u_j   (exact shared-prefix cancellation, order-insensitive inside (s, t])
+        H_{t,s} = quat_exp(Delta_{t,s}) in SU(2)
+    and computes exact rotated scores and covariantly rotated values:
+        score_{t,s} = <q_t, T_{H_{t,s}} k_s> / sqrt(d_h) - lambda_h (c_t - c_s)
+        o_t = sum_{s <= t} softmax_s(score_{t,s}) T_{H_{t,s}} v_s.
+    """
+    orig_dtype = q.dtype
+    B, H, T, Dh = q.shape
+    B4 = Dh // 4
+    scale = 1.0 / math.sqrt(Dh)
+
+    qf = q.float().reshape(B, H, T, B4, 4)
+    kf = k.float().reshape(B, H, T, B4, 4)
+    vf = v.float().reshape(B, H, T, B4, 4)
+    cum_log = torch.cumsum(log_u.float(), dim=2)  # (B, H, T, B4, 3)
+    clk = clock.float()                           # (B, H, T)
+    lam = lambdas.float().view(1, H, 1, 1)
+
+    outs = []
+    for t0 in range(0, T, query_chunk):
+        t1 = min(T, t0 + query_chunk)
+        q_blk = qf[:, :, t0:t1]                              # (B, H, Q, B4, 4)
+        k_pref = kf[:, :, :t1]                               # (B, H, K, B4, 4)
+        v_pref = vf[:, :, :t1]                               # (B, H, K, B4, 4)
+
+        # Delta_{t,s} = cum_log[t] - cum_log[s] = sum_{j=s+1}^t log_u[j]
+        delta = cum_log[:, :, t0:t1].unsqueeze(3) - cum_log[:, :, :t1].unsqueeze(2)  # (B, H, Q, K, B4, 3)
+        h_ts = quat_exp(delta)                                                       # (B, H, Q, K, B4, 4)
+
+        k_rot = quat_act_so3(h_ts, k_pref.unsqueeze(2))                              # (B, H, Q, K, B4, 4)
+        scores = (q_blk.unsqueeze(3) * k_rot).sum(dim=(-1, -2)) * scale              # (B, H, Q, K)
+        scores = scores - lam * (clk[:, :, t0:t1].unsqueeze(3) - clk[:, :, :t1].unsqueeze(2))
+
+        q_idx = torch.arange(t0, t1, device=q.device).view(1, 1, t1 - t0, 1)
+        k_idx = torch.arange(0, t1, device=q.device).view(1, 1, 1, t1)
+        scores = scores.masked_fill(k_idx > q_idx, float("-inf"))
+        weights = torch.softmax(scores, dim=-1)                                      # (B, H, Q, K)
+
+        v_rot = quat_act_so3(h_ts, v_pref.unsqueeze(2))                              # (B, H, Q, K, B4, 4)
+        o_blk = (weights.unsqueeze(-1).unsqueeze(-1) * v_rot).sum(dim=3).reshape(B, H, t1 - t0, Dh)
+        outs.append(o_blk)
+
+    return torch.cat(outs, dim=2).to(dtype=orig_dtype)
+
+
 # ---------------------------------------------------------------------------
 # 2. Paper-1 Primitives (EMA Scan, 2D RoPE, Unmodified FlashAttention Helix)
 # ---------------------------------------------------------------------------
@@ -470,14 +634,18 @@ class CausalGaugeAttentionArm(nn.Module):
         "liere_1d",
         "so3_rope_static",
         "geope_additive_qkv",
+        "pairwise_additive_qkv",
         "graded_so3_qk_only",
+        "path_attn_qk",
         "graded_124m_mixed",
         "graded_124m_nope_na",
         "graded_124m_pure_na",
         "graded_so2_so5_cay2",
         "gated_deltanet",
+        "deltaproduct2",
         "gdn_attn_head_hybrid",
         "gdn_nope_head_hybrid",
+        "deltaproduct2_nope_head_hybrid",
     )
 
     def __init__(
@@ -619,6 +787,7 @@ class CausalGaugeAttentionArm(nn.Module):
             "graded_so2_so3_cay2_stab",
             "graded_so2_so3_cay2_larmor",
             "geope_additive_qkv",
+            "pairwise_additive_qkv",
             "graded_so3_qk_only",
         ) or (
             arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na") and n_heads < 4
@@ -631,6 +800,8 @@ class CausalGaugeAttentionArm(nn.Module):
             #   to omega_na to empirically test Remark 1 (Larmor collapse back to U(1)).
             # - For geope_additive_qkv: replaces non-Abelian product scan with commutative Lie-algebra sum
             #   G_t = exp(sum_{s<=t} log_quat_cayley(omega_s)) (content-gated GeoPE baseline).
+            # - For pairwise_additive_qkv: exact O(T^2) prefix-canceling commutative diagnostic
+            #   H_{t,s} = exp(sum_{j=s+1}^t log_quat_cayley(omega_j)) on Q/K/V.
             # - For graded_so3_qk_only: applies our non-Abelian quaternion scan strictly to Role-2 Q/K only
             #   (leaving Role-2 V and Output unrotated to isolate covariant Value transport).
             # - When n_heads == 1: intra-head block-graded (B4//4 Abelian SO(2) blocks with hard-zero eps=0
@@ -640,6 +811,7 @@ class CausalGaugeAttentionArm(nn.Module):
             self._cap_slow_na_lam = arm not in ("graded_so2_so3_cay2", "graded_so2_so3_cay2_larmor")
             self._use_larmor_base = arm == "graded_so2_so3_cay2_larmor"
             self._use_geope_additive = arm == "geope_additive_qkv"
+            self._use_pairwise_additive = arm == "pairwise_additive_qkv"
             self._use_so3_qk_only = arm == "graded_so3_qk_only"
             d_gate = max(8, d_model // n_heads) if n_heads >= 2 else max(16, (d_model // 2) // n_heads)
             self.ema_gate = EMANoveltyGate(d_model, n_heads, d_gate=d_gate, max_gamma=0.88)
@@ -877,6 +1049,67 @@ class CausalGaugeAttentionArm(nn.Module):
             nn.init.normal_(self.beta_proj.weight, mean=0.0, std=0.02)
             nn.init.constant_(self.beta_proj.bias, 0.0)
 
+        elif arm == "path_attn_qk":
+            # Faithful PaTH Attention (Yang et al., NeurIPS 2025, arXiv:2505.16381):
+            # Accumulated data-dependent Householder transformations on Q/K (unrotated V)
+            # with ShortConv4 on Householder directions w_t and beta_t in (0, 2) + optional forget gate.
+            self.w_proj = nn.Linear(d_model, d_model, bias=False)
+            self.w_conv = nn.Conv1d(d_model, d_model, kernel_size=4, padding=3, groups=d_model)
+            self.beta_proj = nn.Linear(d_model, n_heads, bias=True)
+            nn.init.normal_(self.beta_proj.weight, mean=0.0, std=0.02)
+            nn.init.constant_(self.beta_proj.bias, 0.0)  # 2*sigmoid(0) = 1.0, range (0, 2)
+            self.forget_proj = nn.Linear(d_model, n_heads, bias=True)
+            nn.init.normal_(self.forget_proj.weight, mean=0.0, std=0.02)
+            nn.init.constant_(self.forget_proj.bias, 4.0)  # logsigmoid(4.0) ~ -0.018 gentle decay
+
+        elif arm == "deltaproduct2":
+            # Faithful 2-reflection DeltaProduct (Siems et al., NeurIPS 2025, n_h = 2):
+            # Two consecutive Householder delta steps per token (capable of expressing SO(3) / A_5).
+            self.kv2_proj = nn.Linear(d_model, 2 * d_model, bias=False)
+            self.q_conv = nn.Conv1d(d_model, d_model, kernel_size=4, padding=3, groups=d_model)
+            self.k1_conv = nn.Conv1d(d_model, d_model, kernel_size=4, padding=3, groups=d_model)
+            self.v1_conv = nn.Conv1d(d_model, d_model, kernel_size=4, padding=3, groups=d_model)
+            self.k2_conv = nn.Conv1d(d_model, d_model, kernel_size=4, padding=3, groups=d_model)
+            self.v2_conv = nn.Conv1d(d_model, d_model, kernel_size=4, padding=3, groups=d_model)
+
+            self.alpha_proj = nn.Linear(d_model, n_heads, bias=True)
+            nn.init.normal_(self.alpha_proj.weight, mean=0.0, std=0.02)
+            nn.init.constant_(self.alpha_proj.bias, 3.0)
+
+            self.beta_proj = nn.Linear(d_model, 2 * n_heads, bias=True)
+            nn.init.normal_(self.beta_proj.weight, mean=0.0, std=0.02)
+            nn.init.constant_(self.beta_proj.bias, 0.0)
+
+        elif arm == "deltaproduct2_nope_head_hybrid":
+            # 2:2 Head-Split Hybrid (or 50/50 channel-split when n_heads == 1):
+            # H//2 pure NoPE Softmax attention heads + H//2 2-reflection DeltaProduct heads
+            if n_heads >= 2:
+                self.dp_hybrid_mode = "head"
+                self.n_attn_heads = n_heads // 2
+                self.n_gdn_heads = n_heads - self.n_attn_heads
+                d_gdn = self.n_gdn_heads * self.d_head
+            else:
+                self.dp_hybrid_mode = "channel"
+                self.n_attn_heads = 1
+                self.n_gdn_heads = 1
+                self.d_attn = self.d_head // 2
+                self.d_gdn = self.d_head - self.d_attn
+                d_gdn = self.d_gdn
+            self.kv2_proj = nn.Linear(d_model, 2 * d_gdn, bias=False)
+            self.q_conv = nn.Conv1d(d_gdn, d_gdn, kernel_size=4, padding=3, groups=d_gdn)
+            self.k1_conv = nn.Conv1d(d_gdn, d_gdn, kernel_size=4, padding=3, groups=d_gdn)
+            self.v1_conv = nn.Conv1d(d_gdn, d_gdn, kernel_size=4, padding=3, groups=d_gdn)
+            self.k2_conv = nn.Conv1d(d_gdn, d_gdn, kernel_size=4, padding=3, groups=d_gdn)
+            self.v2_conv = nn.Conv1d(d_gdn, d_gdn, kernel_size=4, padding=3, groups=d_gdn)
+
+            self.alpha_proj = nn.Linear(d_model, self.n_gdn_heads, bias=True)
+            nn.init.normal_(self.alpha_proj.weight, mean=0.0, std=0.02)
+            nn.init.constant_(self.alpha_proj.bias, 3.0)
+
+            self.beta_proj = nn.Linear(d_model, 2 * self.n_gdn_heads, bias=True)
+            nn.init.normal_(self.beta_proj.weight, mean=0.0, std=0.02)
+            nn.init.constant_(self.beta_proj.bias, 0.0)
+
     def get_epsilons(self) -> Optional[torch.Tensor]:
         if hasattr(self, "eps_logit"):
             if self.arm in (
@@ -884,6 +1117,7 @@ class CausalGaugeAttentionArm(nn.Module):
                 "graded_so2_so3_cay2_stab",
                 "graded_so2_so3_cay2_larmor",
                 "geope_additive_qkv",
+                "pairwise_additive_qkv",
                 "graded_so3_qk_only",
                 "graded_so2_so5_cay2",
             ) or (
@@ -1065,6 +1299,7 @@ class CausalGaugeAttentionArm(nn.Module):
             "graded_so2_so3_cay2_stab",
             "graded_so2_so3_cay2_larmor",
             "geope_additive_qkv",
+            "pairwise_additive_qkv",
             "graded_so3_qk_only",
         ) or (
             self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na")
@@ -1095,33 +1330,44 @@ class CausalGaugeAttentionArm(nn.Module):
                     larmor_base = torch.zeros((1, 1, 1, B4, 3), device=x.device, dtype=omega_na.dtype)
                     larmor_base[..., 0] = 0.5 * self.inv_freq[0::2].to(omega_na.dtype).view(1, 1, 1, B4)
                     omega_na = omega_na + larmor_base
-                if getattr(self, "_use_geope_additive", False):
-                    # Commutative Lie-algebra sum (GeoPE geometric-mean baseline, dropping [A, B])
-                    g_l = quat_exp(torch.cumsum(log_quat_cayley(omega_na), dim=2))
-                else:
-                    u_na = quat_cayley2(omega_na)
-                    g_l = parallel_quat_scan(u_na)
-                g_l_inv = quat_conj(g_l)
 
-                q_na = quat_act_so3(g_l_inv, q[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
-                k_na = quat_act_so3(g_l_inv, k[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
-                if getattr(self, "_use_so3_qk_only", False):
-                    v_na = v[:, H_ab:]
+                if getattr(self, "_use_pairwise_additive", False):
+                    # Exact O(T^2) prefix-canceling commutative diagnostic on Role-2 heads
+                    attn_raw_ab = flash_spiral_sdpa(q_ab, k_ab, v_ab, clk_ab, lambdas[:H_ab])
+                    out_ab = apply_rotary(attn_raw_ab, cos_ab, sin_ab)
+                    log_u_na = log_quat_cayley(omega_na)
+                    out_na = pairwise_additive_so3_attention(
+                        q[:, H_ab:], k[:, H_ab:], v[:, H_ab:], log_u_na, fog_clock[:, H_ab:], lambdas[H_ab:]
+                    )
+                    attn_out = torch.cat([out_ab, out_na], dim=1)
                 else:
-                    v_na = quat_act_so3(g_l_inv, v[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
+                    if getattr(self, "_use_geope_additive", False):
+                        # Commutative Lie-algebra sum (GeoPE geometric-mean baseline, dropping [A, B])
+                        g_l = quat_exp(torch.cumsum(log_quat_cayley(omega_na), dim=2))
+                    else:
+                        u_na = quat_cayley2(omega_na)
+                        g_l = parallel_quat_scan(u_na)
+                    g_l_inv = quat_conj(g_l)
 
-                # Single unified unmodified SDPA call across all H heads
-                q_t = torch.cat([q_ab, q_na], dim=1)
-                k_t = torch.cat([k_ab, k_na], dim=1)
-                v_t = torch.cat([v_ab, v_na], dim=1)
-                attn_raw = flash_spiral_sdpa(q_t, k_t, v_t, fog_clock, lambdas)
+                    q_na = quat_act_so3(g_l_inv, q[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
+                    k_na = quat_act_so3(g_l_inv, k[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
+                    if getattr(self, "_use_so3_qk_only", False):
+                        v_na = v[:, H_ab:]
+                    else:
+                        v_na = quat_act_so3(g_l_inv, v[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
 
-                out_ab = apply_rotary(attn_raw[:, :H_ab], cos_ab, sin_ab)
-                if getattr(self, "_use_so3_qk_only", False):
-                    out_na = attn_raw[:, H_ab:]
-                else:
-                    out_na = quat_act_so3(g_l, attn_raw[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
-                attn_out = torch.cat([out_ab, out_na], dim=1)
+                    # Single unified unmodified SDPA call across all H heads
+                    q_t = torch.cat([q_ab, q_na], dim=1)
+                    k_t = torch.cat([k_ab, k_na], dim=1)
+                    v_t = torch.cat([v_ab, v_na], dim=1)
+                    attn_raw = flash_spiral_sdpa(q_t, k_t, v_t, fog_clock, lambdas)
+
+                    out_ab = apply_rotary(attn_raw[:, :H_ab], cos_ab, sin_ab)
+                    if getattr(self, "_use_so3_qk_only", False):
+                        out_na = attn_raw[:, H_ab:]
+                    else:
+                        out_na = quat_act_so3(g_l, attn_raw[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
+                    attn_out = torch.cat([out_ab, out_na], dim=1)
 
                 if diag is not None:
                     diag["g_ema"] = g_ema.detach()
@@ -1133,6 +1379,7 @@ class CausalGaugeAttentionArm(nn.Module):
                     ).detach()
                     diag["i_axis_mag"] = omega_na[..., 0].abs().mean().detach()
                     diag["jk_nonabelian_mag"] = omega_na[..., 1:3].abs().mean().detach()
+                    diag["omega_na"] = omega_na.detach()
             else:
                 # Single-head intra-head block-graded mode: [0:d_ab] = pure SO(2), [d_ab:Dh] = pure zero-base SO(3)+1
                 d_ab, b_na = self.d_ab, self.b_na
@@ -1150,31 +1397,38 @@ class CausalGaugeAttentionArm(nn.Module):
                     larmor_base = torch.zeros((1, 1, 1, b_na, 3), device=x.device, dtype=omega_na.dtype)
                     larmor_base[..., 0] = 0.5 * self.inv_freq[0::2][:b_na].to(omega_na.dtype).view(1, 1, 1, b_na)
                     omega_na = omega_na + larmor_base
-                if getattr(self, "_use_geope_additive", False):
-                    g_l = quat_exp(torch.cumsum(log_quat_cayley(omega_na), dim=2))
+                if getattr(self, "_use_pairwise_additive", False):
+                    out_ab = apply_rotary(flash_spiral_sdpa(q_ab, k_ab, v_ab, fog_clock, lambdas), cos_ab, sin_ab)
+                    out_na = pairwise_additive_so3_attention(
+                        q[..., d_ab:], k[..., d_ab:], v[..., d_ab:], log_quat_cayley(omega_na), fog_clock, lambdas
+                    )
+                    attn_out = torch.cat([out_ab, out_na], dim=-1)
                 else:
-                    u_na = quat_cayley2(omega_na)
-                    g_l = parallel_quat_scan(u_na)
-                g_l_inv = quat_conj(g_l)
+                    if getattr(self, "_use_geope_additive", False):
+                        g_l = quat_exp(torch.cumsum(log_quat_cayley(omega_na), dim=2))
+                    else:
+                        u_na = quat_cayley2(omega_na)
+                        g_l = parallel_quat_scan(u_na)
+                    g_l_inv = quat_conj(g_l)
 
-                q_na = quat_act_so3(g_l_inv, q[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
-                k_na = quat_act_so3(g_l_inv, k[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
-                if getattr(self, "_use_so3_qk_only", False):
-                    v_na = v[..., d_ab:]
-                else:
-                    v_na = quat_act_so3(g_l_inv, v[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
+                    q_na = quat_act_so3(g_l_inv, q[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
+                    k_na = quat_act_so3(g_l_inv, k[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
+                    if getattr(self, "_use_so3_qk_only", False):
+                        v_na = v[..., d_ab:]
+                    else:
+                        v_na = quat_act_so3(g_l_inv, v[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
 
-                q_t = torch.cat([q_ab, q_na], dim=-1)
-                k_t = torch.cat([k_ab, k_na], dim=-1)
-                v_t = torch.cat([v_ab, v_na], dim=-1)
-                attn_raw = flash_spiral_sdpa(q_t, k_t, v_t, fog_clock, lambdas)
+                    q_t = torch.cat([q_ab, q_na], dim=-1)
+                    k_t = torch.cat([k_ab, k_na], dim=-1)
+                    v_t = torch.cat([v_ab, v_na], dim=-1)
+                    attn_raw = flash_spiral_sdpa(q_t, k_t, v_t, fog_clock, lambdas)
 
-                out_ab = apply_rotary(attn_raw[..., :d_ab], cos_ab, sin_ab)
-                if getattr(self, "_use_so3_qk_only", False):
-                    out_na = attn_raw[..., d_ab:]
-                else:
-                    out_na = quat_act_so3(g_l, attn_raw[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
-                attn_out = torch.cat([out_ab, out_na], dim=-1)
+                    out_ab = apply_rotary(attn_raw[..., :d_ab], cos_ab, sin_ab)
+                    if getattr(self, "_use_so3_qk_only", False):
+                        out_na = attn_raw[..., d_ab:]
+                    else:
+                        out_na = quat_act_so3(g_l, attn_raw[..., d_ab:].reshape(B, H, T, b_na, 4)).reshape(B, H, T, self.d_na)
+                    attn_out = torch.cat([out_ab, out_na], dim=-1)
 
                 if diag is not None:
                     diag["g_ema"] = g_ema.detach()
@@ -1381,6 +1635,76 @@ class CausalGaugeAttentionArm(nn.Module):
                 diag["alpha_mean"] = alpha.mean(dim=(0, 2)).detach()
                 diag["beta_mean"] = beta.mean(dim=(0, 2)).detach()
 
+        elif self.arm == "path_attn_qk":
+            w_raw = self.w_proj(x)
+            w_c = self.w_conv(w_raw.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            w_unit = F.normalize(F.silu(w_c), p=2.0, dim=-1, eps=1e-6)
+            beta = 2.0 * torch.sigmoid(self.beta_proj(x)).transpose(1, 2)  # (B, H, T) in (0, 2)
+            log_forget = F.logsigmoid(self.forget_proj(x)).transpose(1, 2)  # (B, H, T) <= 0
+            attn_out = path_attention_qk(q, k, v, w_unit, beta, log_forget=log_forget)
+            if diag is not None:
+                diag["beta_mean"] = beta.mean(dim=(0, 2)).detach()
+
+        elif self.arm == "deltaproduct2":
+            q_flat, k1_flat, v1_flat = qkv_raw.chunk(3, dim=-1)
+            k2_flat, v2_flat = self.kv2_proj(x).chunk(2, dim=-1)
+            q_c = self.q_conv(q_flat.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            k1_c = self.k1_conv(k1_flat.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            v1_gd = self.v1_conv(v1_flat.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            k2_c = self.k2_conv(k2_flat.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            v2_gd = self.v2_conv(v2_flat.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            q_gd = F.normalize(F.silu(q_c), p=2.0, dim=-1, eps=1e-6)
+            k1_gd = F.normalize(F.silu(k1_c), p=2.0, dim=-1, eps=1e-6)
+            k2_gd = F.normalize(F.silu(k2_c), p=2.0, dim=-1, eps=1e-6)
+            alpha = torch.sigmoid(self.alpha_proj(x)).transpose(1, 2)
+            betas = 2.0 * torch.sigmoid(self.beta_proj(x)).view(B, T, 2, H).permute(0, 2, 3, 1)
+            attn_out = deltaproduct2_recurrence(q_gd, k1_gd, v1_gd, betas[:, 0], k2_gd, v2_gd, betas[:, 1], alpha)
+            if diag is not None:
+                diag["alpha_mean"] = alpha.mean(dim=(0, 2)).detach()
+                diag["beta_mean"] = betas.mean(dim=(0, 1, 3)).detach()
+
+        elif self.arm == "deltaproduct2_nope_head_hybrid":
+            alpha = torch.sigmoid(self.alpha_proj(x)).transpose(1, 2)
+            betas = 2.0 * torch.sigmoid(self.beta_proj(x)).view(B, T, 2, self.n_gdn_heads).permute(0, 2, 3, 1)
+            k2_flat, v2_flat = self.kv2_proj(x).chunk(2, dim=-1)
+            if self.dp_hybrid_mode == "head":
+                H_attn, H_gdn = self.n_attn_heads, self.n_gdn_heads
+                out_a = F.scaled_dot_product_attention(q[:, :H_attn], k[:, :H_attn], v[:, :H_attn], is_causal=True)
+
+                d_gdn = H_gdn * Dh
+                q_g_in = q[:, H_attn:].permute(0, 1, 3, 2).reshape(B, d_gdn, T)
+                k1_g_in = k[:, H_attn:].permute(0, 1, 3, 2).reshape(B, d_gdn, T)
+                v1_g_in = v[:, H_attn:].permute(0, 1, 3, 2).reshape(B, d_gdn, T)
+                q_c = self.q_conv(q_g_in)[..., :T].view(B, H_gdn, Dh, T).transpose(2, 3)
+                k1_c = self.k1_conv(k1_g_in)[..., :T].view(B, H_gdn, Dh, T).transpose(2, 3)
+                v1_gd = self.v1_conv(v1_g_in)[..., :T].view(B, H_gdn, Dh, T).transpose(2, 3)
+                k2_c = self.k2_conv(k2_flat.transpose(1, 2))[..., :T].view(B, H_gdn, Dh, T).transpose(2, 3)
+                v2_gd = self.v2_conv(v2_flat.transpose(1, 2))[..., :T].view(B, H_gdn, Dh, T).transpose(2, 3)
+                q_gd = F.normalize(F.silu(q_c), p=2.0, dim=-1, eps=1e-6)
+                k1_gd = F.normalize(F.silu(k1_c), p=2.0, dim=-1, eps=1e-6)
+                k2_gd = F.normalize(F.silu(k2_c), p=2.0, dim=-1, eps=1e-6)
+                out_g = deltaproduct2_recurrence(q_gd, k1_gd, v1_gd, betas[:, 0], k2_gd, v2_gd, betas[:, 1], alpha)
+                attn_out = torch.cat([out_a, out_g], dim=1)
+            else:
+                d_a = self.d_attn
+                out_a = F.scaled_dot_product_attention(q[..., :d_a], k[..., :d_a], v[..., :d_a], is_causal=True)
+                q_g_in = q[..., d_a:].squeeze(1).transpose(1, 2)
+                k1_g_in = k[..., d_a:].squeeze(1).transpose(1, 2)
+                v1_g_in = v[..., d_a:].squeeze(1).transpose(1, 2)
+                q_c = self.q_conv(q_g_in)[..., :T].transpose(1, 2).unsqueeze(1)
+                k1_c = self.k1_conv(k1_g_in)[..., :T].transpose(1, 2).unsqueeze(1)
+                v1_gd = self.v1_conv(v1_g_in)[..., :T].transpose(1, 2).unsqueeze(1)
+                k2_c = self.k2_conv(k2_flat.transpose(1, 2))[..., :T].transpose(1, 2).unsqueeze(1)
+                v2_gd = self.v2_conv(v2_flat.transpose(1, 2))[..., :T].transpose(1, 2).unsqueeze(1)
+                q_gd = F.normalize(F.silu(q_c), p=2.0, dim=-1, eps=1e-6)
+                k1_gd = F.normalize(F.silu(k1_c), p=2.0, dim=-1, eps=1e-6)
+                k2_gd = F.normalize(F.silu(k2_c), p=2.0, dim=-1, eps=1e-6)
+                out_g = deltaproduct2_recurrence(q_gd, k1_gd, v1_gd, betas[:, 0], k2_gd, v2_gd, betas[:, 1], alpha)
+                attn_out = torch.cat([out_a, out_g], dim=-1)
+            if diag is not None:
+                diag["alpha_mean"] = alpha.mean(dim=(0, 2)).detach()
+                diag["beta_mean"] = betas.mean(dim=(0, 1, 3)).detach()
+
         elif self.arm in ("gdn_attn_head_hybrid", "gdn_nope_head_hybrid"):
             alpha = torch.sigmoid(self.alpha_proj(x)).transpose(1, 2)
             beta = 2.0 * torch.sigmoid(self.beta_proj(x)).transpose(1, 2)
@@ -1430,6 +1754,76 @@ class CausalGaugeAttentionArm(nn.Module):
             if diag is not None:
                 diag["alpha_mean"] = alpha.mean(dim=(0, 2)).detach()
                 diag["beta_mean"] = beta.mean(dim=(0, 2)).detach()
+
+        elif self.arm == "path_attn_qk":
+            w_raw = self.w_proj(x)
+            w_c = self.w_conv(w_raw.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            w_unit = F.normalize(F.silu(w_c), p=2.0, dim=-1, eps=1e-6)
+            beta = 2.0 * torch.sigmoid(self.beta_proj(x)).transpose(1, 2)  # (B, H, T) in (0, 2)
+            log_forget = F.logsigmoid(self.forget_proj(x)).transpose(1, 2)  # (B, H, T) <= 0
+            attn_out = path_attention_qk(q, k, v, w_unit, beta, log_forget=log_forget)
+            if diag is not None:
+                diag["beta_mean"] = beta.mean(dim=(0, 2)).detach()
+
+        elif self.arm == "deltaproduct2":
+            q_flat, k1_flat, v1_flat = qkv_raw.chunk(3, dim=-1)
+            k2_flat, v2_flat = self.kv2_proj(x).chunk(2, dim=-1)
+            q_c = self.q_conv(q_flat.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            k1_c = self.k1_conv(k1_flat.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            v1_gd = self.v1_conv(v1_flat.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            k2_c = self.k2_conv(k2_flat.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            v2_gd = self.v2_conv(v2_flat.transpose(1, 2))[..., :T].view(B, H, Dh, T).transpose(2, 3)
+            q_gd = F.normalize(F.silu(q_c), p=2.0, dim=-1, eps=1e-6)
+            k1_gd = F.normalize(F.silu(k1_c), p=2.0, dim=-1, eps=1e-6)
+            k2_gd = F.normalize(F.silu(k2_c), p=2.0, dim=-1, eps=1e-6)
+            alpha = torch.sigmoid(self.alpha_proj(x)).transpose(1, 2)
+            betas = 2.0 * torch.sigmoid(self.beta_proj(x)).view(B, T, 2, H).permute(0, 2, 3, 1)
+            attn_out = deltaproduct2_recurrence(q_gd, k1_gd, v1_gd, betas[:, 0], k2_gd, v2_gd, betas[:, 1], alpha)
+            if diag is not None:
+                diag["alpha_mean"] = alpha.mean(dim=(0, 2)).detach()
+                diag["beta_mean"] = betas.mean(dim=(0, 1, 3)).detach()
+
+        elif self.arm == "deltaproduct2_nope_head_hybrid":
+            alpha = torch.sigmoid(self.alpha_proj(x)).transpose(1, 2)
+            betas = 2.0 * torch.sigmoid(self.beta_proj(x)).view(B, T, 2, self.n_gdn_heads).permute(0, 2, 3, 1)
+            k2_flat, v2_flat = self.kv2_proj(x).chunk(2, dim=-1)
+            if self.dp_hybrid_mode == "head":
+                H_attn, H_gdn = self.n_attn_heads, self.n_gdn_heads
+                out_a = F.scaled_dot_product_attention(q[:, :H_attn], k[:, :H_attn], v[:, :H_attn], is_causal=True)
+
+                d_gdn = H_gdn * Dh
+                q_g_in = q[:, H_attn:].permute(0, 1, 3, 2).reshape(B, d_gdn, T)
+                k1_g_in = k[:, H_attn:].permute(0, 1, 3, 2).reshape(B, d_gdn, T)
+                v1_g_in = v[:, H_attn:].permute(0, 1, 3, 2).reshape(B, d_gdn, T)
+                q_c = self.q_conv(q_g_in)[..., :T].view(B, H_gdn, Dh, T).transpose(2, 3)
+                k1_c = self.k1_conv(k1_g_in)[..., :T].view(B, H_gdn, Dh, T).transpose(2, 3)
+                v1_gd = self.v1_conv(v1_g_in)[..., :T].view(B, H_gdn, Dh, T).transpose(2, 3)
+                k2_c = self.k2_conv(k2_flat.transpose(1, 2))[..., :T].view(B, H_gdn, Dh, T).transpose(2, 3)
+                v2_gd = self.v2_conv(v2_flat.transpose(1, 2))[..., :T].view(B, H_gdn, Dh, T).transpose(2, 3)
+                q_gd = F.normalize(F.silu(q_c), p=2.0, dim=-1, eps=1e-6)
+                k1_gd = F.normalize(F.silu(k1_c), p=2.0, dim=-1, eps=1e-6)
+                k2_gd = F.normalize(F.silu(k2_c), p=2.0, dim=-1, eps=1e-6)
+                out_g = deltaproduct2_recurrence(q_gd, k1_gd, v1_gd, betas[:, 0], k2_gd, v2_gd, betas[:, 1], alpha)
+                attn_out = torch.cat([out_a, out_g], dim=1)
+            else:
+                d_a = self.d_attn
+                out_a = F.scaled_dot_product_attention(q[..., :d_a], k[..., :d_a], v[..., :d_a], is_causal=True)
+                q_g_in = q[..., d_a:].squeeze(1).transpose(1, 2)
+                k1_g_in = k[..., d_a:].squeeze(1).transpose(1, 2)
+                v1_g_in = v[..., d_a:].squeeze(1).transpose(1, 2)
+                q_c = self.q_conv(q_g_in)[..., :T].transpose(1, 2).unsqueeze(1)
+                k1_c = self.k1_conv(k1_g_in)[..., :T].transpose(1, 2).unsqueeze(1)
+                v1_gd = self.v1_conv(v1_g_in)[..., :T].transpose(1, 2).unsqueeze(1)
+                k2_c = self.k2_conv(k2_flat.transpose(1, 2))[..., :T].transpose(1, 2).unsqueeze(1)
+                v2_gd = self.v2_conv(v2_flat.transpose(1, 2))[..., :T].transpose(1, 2).unsqueeze(1)
+                q_gd = F.normalize(F.silu(q_c), p=2.0, dim=-1, eps=1e-6)
+                k1_gd = F.normalize(F.silu(k1_c), p=2.0, dim=-1, eps=1e-6)
+                k2_gd = F.normalize(F.silu(k2_c), p=2.0, dim=-1, eps=1e-6)
+                out_g = deltaproduct2_recurrence(q_gd, k1_gd, v1_gd, betas[:, 0], k2_gd, v2_gd, betas[:, 1], alpha)
+                attn_out = torch.cat([out_a, out_g], dim=-1)
+            if diag is not None:
+                diag["alpha_mean"] = alpha.mean(dim=(0, 2)).detach()
+                diag["beta_mean"] = betas.mean(dim=(0, 1, 3)).detach()
 
         else:
             g_l, g_r, fog_clock, g_eff, omega_full = self._compute_gauge_states(x)

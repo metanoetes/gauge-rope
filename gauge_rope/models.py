@@ -56,6 +56,7 @@ class GaugeTransformerBlock(nn.Module):
 VALID_MODEL_ARMS = CausalGaugeAttentionArm.VALID_ARMS + (
     "gdn_attn_layer_hybrid",
     "gdn_nope_layer_hybrid",
+    "deltaproduct2_nope_layer_hybrid",
 )
 
 
@@ -67,6 +68,9 @@ def resolve_layer_arm(arm: str, layer_idx: int) -> str:
     if arm == "gdn_nope_layer_hybrid":
         # 1:1 layer-interleaved NoPE hybrid (Qwen3-Next/Jamba-style): L0 = ShortConv4 GDN, L1 = Pure NoPE Softmax
         return "gated_deltanet" if (layer_idx % 2 == 0) else "standard_nope"
+    if arm == "deltaproduct2_nope_layer_hybrid":
+        # 1:1 layer-interleaved 2-reflection DeltaProduct + NoPE hybrid: L0 = DeltaProduct(n_h=2), L1 = Pure NoPE
+        return "deltaproduct2" if (layer_idx % 2 == 0) else "standard_nope"
     return arm
 
 

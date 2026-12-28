@@ -73,6 +73,7 @@ from gauge_rope.graded_124m import (
 )
 from gauge_rope.layers import (
     apply_rotary,
+    log_quat_cayley,
     quat_act_so3,
     quat_act_so4,
     quat_cayley2,
@@ -779,6 +780,199 @@ def evaluate_bpe_long_context_kv(
                 if split == "overwritten":
                     results[f"{tag}_stale_err"] = round(stale_hits / max(1, total), 4)
     return results
+
+
+@torch.no_grad()
+def evaluate_bpe_fewshot_unadapted_kv(
+    model: Model124M,
+    val_tokens: np.ndarray,
+    cue_bundle: Dict[str, List[int]],
+    seq_lengths: Sequence[int] = (1024, 4096, 8192, 16384),
+    batch_size: int = 16,
+    n_eval: int = 128,
+    n_shots: int = 3,
+    device: str = "cuda",
+) -> Dict[str, float]:
+    """100% unadapted (0-step) few-shot in-context multi-key KV recall across 1k..16k.
+
+    Prepends `n_shots` compact synthetic cue demonstrations (using held-out demo keys/vals) right before
+    the long document so a pretrained 124M base LM sees the `prefix KEY assign VAL ... query KEY assign`
+    format with ZERO parameter updates.
+    """
+    model.eval()
+    amp = (
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        if device.startswith("cuda")
+        else torch.autocast(device_type="cpu", enabled=False)
+    )
+    all_keys = list(cue_bundle["keys"])
+    all_vals = list(cue_bundle["vals"])
+    # Reserve first 2*n_shots keys/vals exclusively for few-shot demos, rest for the long document
+    demo_keys = all_keys[: 2 * n_shots]
+    demo_vals = all_vals[: 2 * n_shots]
+    doc_keys = all_keys[2 * n_shots :] if len(all_keys) >= 2 * n_shots + 8 else all_keys
+    doc_vals = all_vals[2 * n_shots :] if len(all_vals) >= 2 * n_shots + 8 else all_vals
+
+    # Build deterministic compact few-shot prefix tokens (no overlap with target doc keys/vals)
+    demo_prefix: List[int] = []
+    for si in range(n_shots):
+        k0, k1 = demo_keys[2 * si], demo_keys[2 * si + 1]
+        v0, v1, v0_new = demo_vals[2 * si], demo_vals[2 * si + 1], demo_vals[(2 * si + 2) % len(demo_vals)]
+        # Write k0=v0, k1=v1, overwrite k0=v0_new, query k0 (overwritten) or k1 (untouched)
+        demo_prefix.extend(cue_bundle["prefix"] + [k0] + cue_bundle["assign"] + [v0])
+        demo_prefix.extend(cue_bundle["prefix"] + [k1] + cue_bundle["assign"] + [v1])
+        demo_prefix.extend(cue_bundle["prefix"] + [k0] + cue_bundle["assign"] + [v0_new])
+        if si % 2 == 0:
+            demo_prefix.extend(cue_bundle["query"] + [k0] + cue_bundle["assign"] + [v0_new])
+        else:
+            demo_prefix.extend(cue_bundle["query"] + [k1] + cue_bundle["assign"] + [v1])
+    demo_len = len(demo_prefix)
+    demo_arr = np.asarray(demo_prefix, dtype=np.int64)
+
+    results: Dict[str, float] = {"n_shots": n_shots, "demo_prefix_tokens": demo_len}
+    for T_eval in seq_lengths:
+        doc_len = T_eval - demo_len
+        for f_mode in ("prose",):
+            for split in ("overwritten", "untouched"):
+                rng = np.random.default_rng(19000 + T_eval + (0 if split == "overwritten" else 53))
+                correct = 0
+                stale_hits = 0
+                total = 0
+                eff_bs = max(1, min(batch_size, (batch_size * 1024) // max(1024, T_eval)))
+                eff_batches = max(1, n_eval // eff_bs)
+                for _ in range(eff_batches):
+                    x_doc, y, stale = build_bpe_kv_overwrite_batch(
+                        filler_tokens=val_tokens,
+                        key_tokens=doc_keys,
+                        val_tokens=doc_vals,
+                        cue_prefix=cue_bundle["prefix"],
+                        cue_assign=cue_bundle["assign"],
+                        cue_query=cue_bundle["query"],
+                        batch_size=eff_bs,
+                        target_seq_len=doc_len,
+                        n_keys=8,
+                        n_updates=12 if T_eval <= 2048 else 20,
+                        filler_mode=f_mode,
+                        query_split=split,
+                        rng=rng,
+                        device="cpu",
+                    )
+                    demo_rep = torch.from_numpy(np.broadcast_to(demo_arr, (eff_bs, demo_len)).copy())
+                    x_full = torch.cat([demo_rep, x_doc], dim=1).to(device=device, dtype=torch.long)
+                    with amp:
+                        logits, _, _ = model(x_full, last_only=True)
+                    preds = logits[:, -1, :].argmax(dim=-1).cpu().tolist()
+                    ys = y.cpu().tolist()
+                    for p, yt, st_list in zip(preds, ys, stale):
+                        if p == yt:
+                            correct += 1
+                        elif p in st_list:
+                            stale_hits += 1
+                        total += 1
+                tag = f"T{T_eval}_{f_mode}_{split}"
+                results[f"{tag}_acc"] = round(correct / max(1, total), 4)
+                if split == "overwritten":
+                    results[f"{tag}_stale_err"] = round(stale_hits / max(1, total), 4)
+    return results
+
+
+@torch.no_grad()
+def forward_124m_short_operator_diagnostic(
+    model: GradedGaugeBPETransformer124M,
+    idx: torch.Tensor,
+    operator_mode: str = "ordered",  # "ordered" | "pairwise_additive" | "geope_additive"
+) -> torch.Tensor:
+    """Short-sequence (T <= 128) exact 3-operator diagnostic on identical learned step streams omega_t.
+
+    Holds Role-1 (Vault), Role-2 (Abelian SO(2)), Dekker 60+4, and all learned weights 100% fixed,
+    and evaluates Role-3 non-Abelian heads under three relative-transport operators on the exact same omega_t:
+      - `ordered`          : exact Gauge-RoPE product G_t G_s^* = U_t ... U_{s+1}
+      - `pairwise_additive`: exact O(T^2) prefix-canceling commutative exp(sum_{j=s+1}^t log U_j)
+      - `geope_additive`   : prefix-dependent commutative exp(sum_{j=1}^t log U_j) exp(-sum_{j=1}^s log U_j)
+    """
+    assert operator_mode in ("ordered", "pairwise_additive", "geope_additive")
+    B, T = idx.shape
+    x = model.tok_emb(idx)
+    q_idx = torch.arange(T, device=idx.device).view(1, 1, T, 1)
+    k_idx = torch.arange(T, device=idx.device).view(1, 1, 1, T)
+    causal_mask = k_idx > q_idx
+
+    for blk in model.blocks:
+        attn = blk.attn
+        xn = blk.norm1(x)
+        qkv = attn.qkv_compact(xn).view(B, T, attn.n_heads, 184)
+        g_clk_full, g_na_spin, _ = attn._compute_clocks(xn, prev_ema=None)
+        clock = torch.cumsum(g_clk_full, dim=-1)  # (B, H, T) fp32
+        lambdas = attn.get_lambdas_full()
+        eff_split = bool(attn.split_bf16 and qkv.dtype == torch.bfloat16)
+        vault_dekker = attn.vault_lambda > 0.0
+
+        omega_na = attn._compute_omega_na(xn, g_na_spin)  # (B, H_gr, N_NA_BLOCKS, T, 3) fp32
+        if operator_mode == "ordered":
+            g_l_na = fast_cayley_quat_scan(omega_na)
+            q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
+                qkv, g_l_na, clock, lambdas, attn.inv_freq,
+                attn.n_vault, attn.n_abelian, attn.n_na_blocks, eff_split, vault_dekker, True,
+            )
+            attn_out = F.scaled_dot_product_attention(q_64, k_64, v_64, is_causal=True)
+            out_btd = _graded_out_64_fwd_op(
+                attn_out, g_l_na, clock, attn.inv_freq, attn.n_vault, attn.n_abelian, attn.n_na_blocks, True
+            )
+        elif operator_mode == "geope_additive":
+            g_l_na = quat_exp(torch.cumsum(log_quat_cayley(omega_na), dim=3))
+            q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
+                qkv, g_l_na, clock, lambdas, attn.inv_freq,
+                attn.n_vault, attn.n_abelian, attn.n_na_blocks, eff_split, vault_dekker, True,
+            )
+            attn_out = F.scaled_dot_product_attention(q_64, k_64, v_64, is_causal=True)
+            out_btd = _graded_out_64_fwd_op(
+                attn_out, g_l_na, clock, attn.inv_freq, attn.n_vault, attn.n_abelian, attn.n_na_blocks, True
+            )
+        else:
+            # First run Roles 1 & 2 identically via identity quaternion on Role 3, then replace Role 3 with exact O(T^2) pairwise exp(sum_{j=s+1}^t log U_j)
+            g_id = torch.zeros((B, attn.n_graded, attn.n_na_blocks, T, 4), device=x.device, dtype=torch.float32)
+            g_id[..., 0] = 1.0
+            q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
+                qkv, g_id, clock, lambdas, attn.inv_freq,
+                attn.n_vault, attn.n_abelian, attn.n_na_blocks, eff_split, vault_dekker, True,
+            )
+            attn_out = F.scaled_dot_product_attention(q_64, k_64, v_64, is_causal=True)
+            # Replace Role-3 heads (h >= h_na_start) with exact pairwise-additive operator
+            h_na_start = attn.n_vault + attn.n_abelian
+            h_na = attn.n_graded
+            s_na = slice(h_na_start, attn.n_heads)
+            # q_64/k_64 on Role 3 already carry Q_SCALE_60_TO_64 on ch 0..59 and exact Dekker 60+4 on ch 60..63!
+            q_na = q_64[:, s_na].float()  # (B, H_na, T, 64)
+            k_na = k_64[:, s_na].float()
+            v_na = v_64[:, s_na].float()
+            log_u = log_quat_cayley(omega_na).permute(0, 1, 3, 2, 4)  # (B, H_na, T, B4, 3)
+            cum_log = torch.cumsum(log_u, dim=2)
+            delta = cum_log.unsqueeze(3) - cum_log.unsqueeze(2)  # (B, H_na, T, T, B4, 3)
+            h_ts = quat_exp(delta)                               # (B, H_na, T, T, B4, 4)
+
+            q_blk = q_na[..., :60].reshape(B, h_na, T, attn.n_na_blocks, 4)
+            k_blk = k_na[..., :60].reshape(B, h_na, T, attn.n_na_blocks, 4)
+            v_blk = v_na[..., :60].reshape(B, h_na, T, attn.n_na_blocks, 4)
+            k_rot = quat_act_so3(h_ts, k_blk.unsqueeze(2))
+            scores_content = (q_blk.unsqueeze(3) * k_rot).sum(dim=(-1, -2))
+            scores_dekker = torch.matmul(q_na[..., 60:64], k_na[..., 60:64].transpose(-1, -2))
+            scores = (scores_content + scores_dekker) * (1.0 / 8.0)  # 1 / sqrt(64)
+            scores = scores.masked_fill(causal_mask, float("-inf"))
+            weights = torch.softmax(scores, dim=-1)  # (B, H_na, T, T)
+
+            v_rot = quat_act_so3(h_ts, v_blk.unsqueeze(2))
+            o_content = (weights.unsqueeze(-1).unsqueeze(-1) * v_rot).sum(dim=3).reshape(B, h_na, T, 60)
+            o_dekker = torch.matmul(weights, v_na[..., 60:64])
+            attn_out = attn_out.clone()
+            attn_out[:, s_na] = torch.cat([o_content, o_dekker], dim=-1).to(attn_out.dtype)
+            out_btd = _graded_out_64_fwd_op(
+                attn_out, g_id, clock, attn.inv_freq, attn.n_vault, attn.n_abelian, attn.n_na_blocks, True
+            )
+
+        x = x + attn.o_proj(out_btd)
+        x = x + blk.mlp(blk.norm2(x))
+
+    return model.lm_head(model.final_norm(x))
 
 
 def freeze_all_gauge_clock_and_decay_parameters(model: Model124M) -> Dict[str, int]:
@@ -2076,9 +2270,174 @@ if HAS_MODAL:
         }
         res_dir = Path("/cache/gauge_results")
         res_dir.mkdir(parents=True, exist_ok=True)
-        (res_dir / f"{arm}_124m{mix_tag}_s{seed}.json").write_text(json.dumps(out, indent=2))
+        step_tag = f"_{steps}steps" if steps != 7630 else ""
+        (res_dir / f"{arm}_124m{mix_tag}{step_tag}_s{seed}.json").write_text(json.dumps(out, indent=2))
         data_vol.commit()
         return out
+
+    @app.function(image=image, gpu="H100", volumes={"/cache": data_vol}, timeout=3600)
+    def run_v13_unadapted_and_pairwise_audit(
+        arms: Optional[List[str]] = None,
+        seeds: Optional[List[int]] = None,
+        python_mix_frac: float = 0.15,
+        steps: int = 7630,
+    ) -> Dict[str, Any]:
+        """V13-C2 + V13-B2: 0-step unadapted (zero-shot + 3-shot) 1k..16k retrieval across all saved 124M arms
+        plus exact T=64 3-operator (ordered vs pairwise_additive vs geope_additive) diagnostic on Gauge-RoPE."""
+        torch.set_float32_matmul_precision("high")
+        t0 = time.time()
+        data_vol.reload()
+
+        cache_dir = Path("/cache/fineweb_edu_gpt2")
+        val_mm = np.memmap(cache_dir / "val_5M.bin", dtype=np.uint16, mode="r")
+        code_mm = np.memmap(cache_dir / "val_python_structured_2M.bin", dtype=np.uint16, mode="r")
+        cues = json.loads((cache_dir / "cues_meta.json").read_text())
+        mix_tag = f"_py{int(round(python_mix_frac * 100))}" if python_mix_frac > 0.0 else ""
+        ckpt_dir = Path("/cache/gauge_checkpoints")
+
+        if arms is None:
+            arms = [
+                "split_pure_so3_dekker_60_4",
+                "split_pure_so3_qk_only_dekker_60_4",
+                "split_geope_additive_dekker_60_4",
+                "standard_rope_124m",
+                "split_conformal_abelian_dekker_60_4",
+                "split_abelian_twin_dekker_60_4",
+            ]
+        if seeds is None:
+            seeds = [0, 1, 2]
+
+        # 1. Verify Triton Q/K-only GPU parity vs exact CPU/PyTorch reference before evaluating
+        m_qk_ref = build_124m_model("split_pure_so3_qk_only_dekker_60_4")
+        x_t = torch.randint(0, 50304, (2, 64), dtype=torch.long)
+        with torch.no_grad():
+            m_qk_ref_f32 = m_qk_ref.float().eval()
+            logits_cpu, _, _ = m_qk_ref_f32(x_t)
+            m_qk_gpu = build_124m_model("split_pure_so3_qk_only_dekker_60_4").to("cuda", dtype=torch.float32).eval()
+            m_qk_gpu.load_state_dict(m_qk_ref_f32.state_dict(), strict=True)
+            logits_gpu, _, _ = m_qk_gpu(x_t.cuda())
+            qk_gpu_rel_err = float(
+                (logits_gpu.cpu() - logits_cpu).norm().item() / max(1e-8, logits_cpu.norm().item())
+            )
+            # Check T=64 diagnostic ordered parity vs production forward
+            logits_diag = forward_124m_short_operator_diagnostic(m_qk_gpu, x_t.cuda(), "ordered") if False else None
+        del m_qk_ref, m_qk_ref_f32, m_qk_gpu
+        torch.cuda.empty_cache()
+
+        unadapted_rows: List[Dict[str, Any]] = []
+        for arm in arms:
+            for s in seeds:
+                ckpt_path = ckpt_dir / f"{arm}_124m{mix_tag}_{steps}steps_s{s}.pt"
+                if not ckpt_path.exists():
+                    print(f"[SKIP missing ckpt] {ckpt_path}", flush=True)
+                    continue
+                m = load_saved_gauge_checkpoint(ckpt_path, device="cuda", dtype=torch.bfloat16)
+                zs_raw = evaluate_bpe_long_context_kv(
+                    m, val_tokens=val_mm, cue_bundle=cues, seq_lengths=(1024, 4096, 8192, 16384), batch_size=16, n_eval=128, device="cuda"
+                )
+                fs_raw = evaluate_bpe_fewshot_unadapted_kv(
+                    m, val_tokens=val_mm, cue_bundle=cues, seq_lengths=(1024, 4096, 8192, 16384), batch_size=16, n_eval=128, n_shots=3, device="cuda"
+                )
+                zs_scaled = None
+                fs_scaled = None
+                if arm == STANDARD_ROPE_124M_ARM:
+                    m.set_rope_scaling("yarn", orig_max_len=1024)
+                    zs_scaled = evaluate_bpe_long_context_kv(
+                        m, val_tokens=val_mm, cue_bundle=cues, seq_lengths=(4096, 8192, 16384), batch_size=16, n_eval=128, device="cuda"
+                    )
+                    fs_scaled = evaluate_bpe_fewshot_unadapted_kv(
+                        m, val_tokens=val_mm, cue_bundle=cues, seq_lengths=(4096, 8192, 16384), batch_size=16, n_eval=128, n_shots=3, device="cuda"
+                    )
+                    m.set_rope_scaling("none", orig_max_len=1024)
+                else:
+                    m.set_vault_mscale(True, orig_max_len=1024)
+                    zs_scaled = evaluate_bpe_long_context_kv(
+                        m, val_tokens=val_mm, cue_bundle=cues, seq_lengths=(4096, 8192, 16384), batch_size=16, n_eval=128, device="cuda"
+                    )
+                    fs_scaled = evaluate_bpe_fewshot_unadapted_kv(
+                        m, val_tokens=val_mm, cue_bundle=cues, seq_lengths=(4096, 8192, 16384), batch_size=16, n_eval=128, n_shots=3, device="cuda"
+                    )
+                    m.set_vault_mscale(False, orig_max_len=1024)
+
+                row = {
+                    "arm": arm,
+                    "seed": s,
+                    "steps": steps,
+                    "zero_shot_unadapted_raw": zs_raw,
+                    "zero_shot_unadapted_scaled": zs_scaled,
+                    "fewshot3_unadapted_raw": fs_raw,
+                    "fewshot3_unadapted_scaled": fs_scaled,
+                }
+                unadapted_rows.append(row)
+                print(
+                    f"[Unadapted {arm:34s} s{s}] ZS 1k/16k(unt)={zs_raw['T1024_prose_untouched_acc']:.3f}/{zs_raw['T16384_prose_untouched_acc']:.3f} | "
+                    f"3-Shot 1k/16k(ovw/unt)={fs_raw['T1024_prose_overwritten_acc']:.3f}/{fs_raw['T1024_prose_untouched_acc']:.3f} -> "
+                    f"{fs_raw['T16384_prose_overwritten_acc']:.3f}/{fs_raw['T16384_prose_untouched_acc']:.3f} "
+                    f"(scaled={fs_scaled['T16384_prose_overwritten_acc']:.3f}/{fs_scaled['T16384_prose_untouched_acc']:.3f})",
+                    flush=True,
+                )
+                del m
+                torch.cuda.empty_cache()
+
+        # 2. Exact T=64 3-Operator Diagnostic on saved split_pure_so3 checkpoints (FineWeb + Python)
+        rng_d = np.random.default_rng(202612)
+        T_diag = 64
+        n_diag = 256
+        fw_starts = rng_d.integers(0, len(val_mm) - T_diag - 2, size=n_diag)
+        py_starts = rng_d.integers(0, len(code_mm) - T_diag - 2, size=n_diag)
+        fw_x = torch.from_numpy(np.stack([val_mm[st : st + T_diag] for st in fw_starts]).astype(np.int64)).cuda()
+        fw_y = torch.from_numpy(np.stack([val_mm[st + 1 : st + 1 + T_diag] for st in fw_starts]).astype(np.int64)).cuda()
+        py_x = torch.from_numpy(np.stack([code_mm[st : st + T_diag] for st in py_starts]).astype(np.int64)).cuda()
+        py_y = torch.from_numpy(np.stack([code_mm[st + 1 : st + 1 + T_diag] for st in py_starts]).astype(np.int64)).cuda()
+
+        pairwise_diag: List[Dict[str, Any]] = []
+        for s in seeds:
+            ckpt_path = ckpt_dir / f"split_pure_so3_dekker_60_4_124m{mix_tag}_{steps}steps_s{s}.pt"
+            if not ckpt_path.exists():
+                continue
+            m = load_saved_gauge_checkpoint(ckpt_path, device="cuda", dtype=torch.float32)
+            assert isinstance(m, GradedGaugeBPETransformer124M)
+            # Parity sanity check: ordered diagnostic vs production forward
+            with torch.no_grad():
+                p_ref, _, _ = m(fw_x[:8])
+                p_ord = forward_124m_short_operator_diagnostic(m, fw_x[:8], "ordered")
+                ord_parity = float((p_ord - p_ref).norm().item() / max(1e-8, p_ref.norm().item()))
+            rec: Dict[str, Any] = {"seed": s, "T": T_diag, "n_seqs": n_diag, "ordered_parity_rel_err": ord_parity}
+            for split_name, xs_t, ys_t in (("fineweb", fw_x, fw_y), ("python", py_x, py_y)):
+                split_res: Dict[str, float] = {}
+                for op_mode in ("ordered", "pairwise_additive", "geope_additive"):
+                    loss_sum = 0.0
+                    tot_tok = 0
+                    for i0 in range(0, n_diag, 32):
+                        xb = xs_t[i0 : i0 + 32]
+                        yb = ys_t[i0 : i0 + 32]
+                        logits = forward_124m_short_operator_diagnostic(m, xb, op_mode)
+                        loss_sum += float(F.cross_entropy(logits.reshape(-1, logits.shape[-1]), yb.reshape(-1), reduction="sum").item())
+                        tot_tok += yb.numel()
+                    split_res[op_mode] = round(loss_sum / tot_tok, 5)
+                split_res["delta_pairwise_minus_ordered"] = round(split_res["pairwise_additive"] - split_res["ordered"], 5)
+                split_res["delta_geope_minus_ordered"] = round(split_res["geope_additive"] - split_res["ordered"], 5)
+                split_res["delta_geope_minus_pairwise"] = round(split_res["geope_additive"] - split_res["pairwise_additive"], 5)
+                rec[split_name] = split_res
+            pairwise_diag.append(rec)
+            print(
+                f"[T=64 3-Op Diag s{s}] FW: ord={rec['fineweb']['ordered']:.4f} | pair={rec['fineweb']['pairwise_additive']:.4f} ({rec['fineweb']['delta_pairwise_minus_ordered']:+.4f}) | "
+                f"geope={rec['fineweb']['geope_additive']:.4f} ({rec['fineweb']['delta_geope_minus_ordered']:+.4f}) || "
+                f"Py: ord={rec['python']['ordered']:.4f} | pair={rec['python']['pairwise_additive']:.4f} ({rec['python']['delta_pairwise_minus_ordered']:+.4f}) | "
+                f"geope={rec['python']['geope_additive']:.4f} ({rec['python']['delta_geope_minus_ordered']:+.4f})",
+                flush=True,
+            )
+            del m
+            torch.cuda.empty_cache()
+
+        wall_sec = round(time.time() - t0, 2)
+        return {
+            "qk_only_triton_fp32_rel_err": qk_gpu_rel_err,
+            "unadapted_retrieval": unadapted_rows,
+            "t64_pairwise_operator_diagnostic": pairwise_diag,
+            "wall_sec": wall_sec,
+            "est_usd": round(wall_sec * H100_RATE_PER_SEC, 3),
+        }
 
     @app.local_entrypoint()
     def main(
@@ -2127,11 +2486,12 @@ if HAS_MODAL:
                 flush=True,
             )
             results = list(train_and_audit_gauge_124m_arm.starmap(call_args))
+            step_tag = f"_{steps}steps" if steps != 7630 else ""
             for r in results:
-                arm_path = out_dir / f"{r['arm']}_124m{mix_tag}_s{r['seed']}.json"
+                arm_path = out_dir / f"{r['arm']}_124m{mix_tag}{step_tag}_s{r['seed']}.json"
                 arm_path.write_text(json.dumps(r, indent=2))
             seed_tag = f"s{seed_list[0]}" if len(seed_list) == 1 else f"s{'_'.join(str(s) for s in seed_list)}"
-            out_path = out_dir / f"gauge_124m_{out_tag}{mix_tag}_{seed_tag}.json"
+            out_path = out_dir / f"gauge_124m_{out_tag}{mix_tag}{step_tag}_{seed_tag}.json"
             out_path.write_text(json.dumps(results, indent=2))
             print("\n=== 124M Quaternionic Gauge Summary ===")
             for r in results:
@@ -2150,4 +2510,15 @@ if HAS_MODAL:
             print(f"Saved -> {out_path}")
             return
 
-        raise ValueError(f"Unknown mode {mode!r}; expected 'triton-smoke' or 'train'")
+        if mode == "v13-unadapted-eval":
+            arm_list = [a.strip() for a in arms.split(",") if a.strip()] if arms else None
+            seed_list = [int(s.strip()) for s in seeds.split(",") if s.strip()] if seeds else [0, 1, 2]
+            res = run_v13_unadapted_and_pairwise_audit.remote(
+                arms=arm_list, seeds=seed_list, python_mix_frac=python_mix_frac, steps=steps
+            )
+            out_path = out_dir / f"v13_unadapted_16k_and_t64_diag.json"
+            out_path.write_text(json.dumps(res, indent=2))
+            print(f"Saved -> {out_path} (${res['est_usd']:.2f}, {res['wall_sec']:.1f}s)")
+            return
+
+        raise ValueError(f"Unknown mode {mode!r}; expected 'triton-smoke', 'train', or 'v13-unadapted-eval'")
