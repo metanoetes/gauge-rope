@@ -1,7 +1,7 @@
 # Stage 2 Confirmatory 3-Seed Results & Causal `SO(3)` Autopsy (`85/15` FineWeb-Edu + Python, `124M`)
 
 - **Date:** `2026-12-27`
-- **Preregistrations:** [PREREG_STAGE2_CONFIRMATORY_v1.1.md](file:///Users/peterwei/wokshop/gauge-rope/PREREG_STAGE2_CONFIRMATORY_v1.1.md) + [PREREG_WAVE4B_CONFIRMATORY.md](file:///Users/peterwei/wokshop/gauge-rope/PREREG_WAVE4B_CONFIRMATORY.md) (100% identical hyperparameters across Seeds `{0, 1, 2}`, `7,630` steps = `500.17M` tokens)
+- **Preregistrations:** [PREREG_STAGE2_CONFIRMATORY_v1.1.md](file:///Users/peterwei/wokshop/gauge-rope/PREREG_STAGE2_CONFIRMATORY_v1.1.md) + [PREREG_WAVE4B_CONFIRMATORY.md](file:///Users/peterwei/wokshop/gauge-rope/PREREG_WAVE4B_CONFIRMATORY.md) (100% identical hyperparameters across Seeds `{0, 1, 2}`, `7,630` steps = `500.04M` tokens)
 - **Raw Artifacts:**
   - Seed `0`: `results/gauge_124m_pilot_py15_s0.json` (`\$5.76`), `results/autopsy_split_pure_so3_124m_py15_s0.json` (`\$0.28`)
   - Seeds `1, 2`: `results/{split_pure_so3_dekker_60_4,split_abelian_twin_dekker_60_4,standard_rope_124m}_124m_py15_s{1,2}.json` (`\$11.54` completed job costs; plus `~\$3.7` sunk on one throttled `Twin s2` container disconnected during a transient local DNS drop), `results/autopsy_split_pure_so3_dekker_60_4_124m_py15_s{1,2}.json` (`\$0.51`).
