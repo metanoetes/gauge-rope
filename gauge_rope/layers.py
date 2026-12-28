@@ -640,6 +640,7 @@ class CausalGaugeAttentionArm(nn.Module):
         "graded_124m_mixed",
         "graded_124m_nope_na",
         "graded_124m_pure_na",
+        "graded_4role_hybrid",
         "graded_so2_so5_cay2",
         "gated_deltanet",
         "deltaproduct2",
@@ -790,7 +791,8 @@ class CausalGaugeAttentionArm(nn.Module):
             "pairwise_additive_qkv",
             "graded_so3_qk_only",
         ) or (
-            arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na") and n_heads < 4
+            arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na", "graded_4role_hybrid")
+            and n_heads < 4
         ):
             # Role-Split Graded Fiber + Conformal Quaternion Cayley (quat_cayley2):
             # - When n_heads >= 2: first half of heads = pure Paper-1 Abelian SO(2) (hard-zero eps=0, full
@@ -881,21 +883,24 @@ class CausalGaugeAttentionArm(nn.Module):
                 self.omega_proj = nn.Linear(d_model, self.b_na * 3, bias=False)
                 nn.init.normal_(self.omega_proj.weight, mean=0.0, std=0.15 / math.sqrt(d_model))
 
-        elif arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na"):
-            # Role-Split 124M Mirror & Head-Purity Ablations (for n_heads >= 4):
+        elif arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na", "graded_4role_hybrid"):
+            # Role-Split 124M Mirror, Head-Purity, & Unified 4-Role Hybrid (for n_heads >= 4):
             # - h=0..n_vault-1: Pure NoPE Vault (Phi=0, lambda=0, zero clock, zero rotation).
             # - h=n_vault..n_vault+n_abelian-1: Pure Paper-1 Abelian SO(2) (hard-zero eps=0, lam_init=0.002).
             # - Remaining n_graded heads:
             #     * graded_124m_mixed  : intra-head 50% SO(2) + 50% zero-base SO(3)+1 (b_na = n_blocks // 2)
             #     * graded_124m_nope_na: intra-head 50% NoPE  + 50% zero-base SO(3)+1 (exact same b_na, isolates SO(2) wrap!)
-            #     * graded_124m_pure_na: 100% pure zero-base SO(3)+1 (b_na = n_blocks, zero intra-head SO(2))
+            #     * graded_124m_pure_na: 100% pure zero-base SO(3)+1 QKV+Out (b_na = n_blocks, zero intra-head SO(2))
+            #     * graded_4role_hybrid: 100% pure zero-base SO(3)+1 with head 0 (slow capped lam) = QKV+Out
+            #                            and remaining graded head(s) (fast) = SO(3) Q/K-only (unrotated V/Out)
             assert n_heads >= 4
             self.graded_mode = "mixed_124m"
             self.n_vault = 1 if n_heads == 4 else max(1, n_heads // 4)
             self.n_graded = 2 if n_heads == 4 else max(2, n_heads // 2)
             self.n_abelian = n_heads - self.n_vault - self.n_graded
             self.n_active = self.n_abelian + self.n_graded
-            if arm == "graded_124m_pure_na":
+            self.n_gr_qkv = 1 if arm == "graded_4role_hybrid" else self.n_graded
+            if arm in ("graded_124m_pure_na", "graded_4role_hybrid"):
                 self.b_ab = 0
                 self.b_na = self.n_blocks
             else:
@@ -1121,7 +1126,7 @@ class CausalGaugeAttentionArm(nn.Module):
                 "graded_so3_qk_only",
                 "graded_so2_so5_cay2",
             ) or (
-                self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na")
+                self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na", "graded_4role_hybrid")
                 and self.graded_mode != "mixed_124m"
             ):
                 if self.graded_mode == "head":
@@ -1130,7 +1135,10 @@ class CausalGaugeAttentionArm(nn.Module):
                         dim=0,
                     )
                 return torch.sigmoid(self.eps_logit)
-            if self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na") and self.graded_mode == "mixed_124m":
+            if (
+                self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na", "graded_4role_hybrid")
+                and self.graded_mode == "mixed_124m"
+            ):
                 zeros = torch.zeros(self.n_vault + self.n_abelian, device=self.eps_logit.device)
                 return torch.cat([zeros, torch.sigmoid(self.eps_logit)], dim=0)
             return torch.sigmoid(self.eps_logit)
@@ -1140,7 +1148,10 @@ class CausalGaugeAttentionArm(nn.Module):
         """Return `(H,)` helical damping rates respecting bounded slow non-Abelian heads and zero-lambda Vault heads."""
         if not hasattr(self, "spiral_eta"):
             return None
-        if self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na") and self.graded_mode == "mixed_124m":
+        if (
+            self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na", "graded_4role_hybrid")
+            and self.graded_mode == "mixed_124m"
+        ):
             lam_vault = torch.zeros(self.n_vault, device=self.spiral_eta.device, dtype=self.spiral_eta.dtype)
             lam_ab = F.softplus(self.spiral_eta[: self.n_abelian])
             lam_gr_slow = 0.002 * torch.sigmoid(self.spiral_eta[self.n_abelian : self.n_abelian + 1])
@@ -1302,7 +1313,7 @@ class CausalGaugeAttentionArm(nn.Module):
             "pairwise_additive_qkv",
             "graded_so3_qk_only",
         ) or (
-            self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na")
+            self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na", "graded_4role_hybrid")
             and self.graded_mode != "mixed_124m"
         ):
             g_ema = self.ema_gate(x)  # (B, H, T)
@@ -1439,13 +1450,14 @@ class CausalGaugeAttentionArm(nn.Module):
                     diag["i_axis_mag"] = omega_na[..., 0].abs().mean().detach()
                     diag["jk_nonabelian_mag"] = omega_na[..., 1:3].abs().mean().detach()
 
-        elif self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na"):
-            # Role-Split 124M Mirror & Head-Purity Ablations:
-            # [Vault NoPE | Pure Abelian SO(2) | Graded heads (mixed SO(2)+SO(3), NoPE+SO(3), or pure SO(3))]
+        elif self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na", "graded_4role_hybrid"):
+            # Role-Split 124M Mirror, Head-Purity, & Unified 4-Role Hybrid:
+            # [Vault NoPE | Pure Abelian SO(2) | Graded heads (mixed SO(2)+SO(3), NoPE+SO(3), pure SO(3), or 1 QKV + 1 Q/K-only)]
             n_v, n_ab, n_gr = self.n_vault, self.n_abelian, self.n_graded
             h_gr_start = n_v + n_ab
             d_ab, d_na, b_na = self.d_ab, self.d_na, self.b_na
             use_gr_so2 = (self.arm == "graded_124m_mixed") and (d_ab > 0)
+            n_gr_qkv = getattr(self, "n_gr_qkv", n_gr)
 
             g_act = self.ema_gate(x)  # (B, n_active, T)
             clk_act = torch.cumsum(g_act, dim=-1)
@@ -1485,9 +1497,18 @@ class CausalGaugeAttentionArm(nn.Module):
             k_gr_na = quat_act_so3(g_l_inv, k[:, h_gr_start:, :, d_ab:].reshape(B, n_gr, T, b_na, 4)).reshape(
                 B, n_gr, T, d_na
             )
-            v_gr_na = quat_act_so3(g_l_inv, v[:, h_gr_start:, :, d_ab:].reshape(B, n_gr, T, b_na, 4)).reshape(
-                B, n_gr, T, d_na
-            )
+            if n_gr_qkv >= n_gr:
+                v_gr_na = quat_act_so3(g_l_inv, v[:, h_gr_start:, :, d_ab:].reshape(B, n_gr, T, b_na, 4)).reshape(
+                    B, n_gr, T, d_na
+                )
+            elif n_gr_qkv <= 0:
+                v_gr_na = v[:, h_gr_start:, :, d_ab:]
+            else:
+                v_gr_rot = quat_act_so3(
+                    g_l_inv[:, :n_gr_qkv], v[:, h_gr_start : h_gr_start + n_gr_qkv, :, d_ab:].reshape(B, n_gr_qkv, T, b_na, 4)
+                ).reshape(B, n_gr_qkv, T, d_na)
+                v_gr_raw = v[:, h_gr_start + n_gr_qkv :, :, d_ab:]
+                v_gr_na = torch.cat([v_gr_rot, v_gr_raw], dim=1)
 
             if use_gr_so2:
                 ang_gr_ab = clk_gr.unsqueeze(-1) * self.inv_freq[: d_ab // 2].view(1, 1, 1, -1)
@@ -1514,9 +1535,17 @@ class CausalGaugeAttentionArm(nn.Module):
             out_v = attn_raw[:, :n_v]
             out_ab = apply_rotary(attn_raw[:, n_v:h_gr_start], cos_ab, sin_ab)
             out_gr_raw = attn_raw[:, h_gr_start:]
-            out_gr_na = quat_act_so3(g_l, out_gr_raw[..., d_ab:].reshape(B, n_gr, T, b_na, 4)).reshape(
-                B, n_gr, T, d_na
-            )
+            if n_gr_qkv >= n_gr:
+                out_gr_na = quat_act_so3(g_l, out_gr_raw[..., d_ab:].reshape(B, n_gr, T, b_na, 4)).reshape(
+                    B, n_gr, T, d_na
+                )
+            elif n_gr_qkv <= 0:
+                out_gr_na = out_gr_raw[..., d_ab:]
+            else:
+                out_gr_rot = quat_act_so3(
+                    g_l[:, :n_gr_qkv], out_gr_raw[:, :n_gr_qkv, :, d_ab:].reshape(B, n_gr_qkv, T, b_na, 4)
+                ).reshape(B, n_gr_qkv, T, d_na)
+                out_gr_na = torch.cat([out_gr_rot, out_gr_raw[:, n_gr_qkv:, :, d_ab:]], dim=1)
             if use_gr_so2:
                 out_gr_ab = apply_rotary(out_gr_raw[..., :d_ab], cos_gr_ab, sin_gr_ab)
                 out_gr = torch.cat([out_gr_ab, out_gr_na], dim=-1)
@@ -1537,6 +1566,7 @@ class CausalGaugeAttentionArm(nn.Module):
                 diag["eps"] = eps_full.detach()
                 diag["i_axis_mag"] = omega_na[..., 0].abs().mean().detach()
                 diag["jk_nonabelian_mag"] = omega_na[..., 1:3].abs().mean().detach()
+                diag["omega_na"] = omega_na.detach()
 
         elif self.arm == "graded_so2_so5_cay2":
             g_ema = self.ema_gate(x)  # (B, H, T)

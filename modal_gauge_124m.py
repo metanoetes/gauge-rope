@@ -881,14 +881,23 @@ def forward_124m_short_operator_diagnostic(
     model: GradedGaugeBPETransformer124M,
     idx: torch.Tensor,
     operator_mode: str = "ordered",  # "ordered" | "pairwise_additive" | "geope_additive"
-) -> torch.Tensor:
-    """Short-sequence (T <= 128) exact 3-operator diagnostic on identical learned step streams omega_t.
+    frozen_streams: Optional[List[Tuple[torch.Tensor, torch.Tensor, torch.Tensor]]] = None,
+    perturb_layer: Optional[int] = None,
+    return_streams: bool = False,
+) -> Any:
+    """Short-sequence (T <= 128) exact 3-operator diagnostic on Role-3 heads.
 
-    Holds Role-1 (Vault), Role-2 (Abelian SO(2)), Dekker 60+4, and all learned weights 100% fixed,
-    and evaluates Role-3 non-Abelian heads under three relative-transport operators on the exact same omega_t:
-      - `ordered`          : exact Gauge-RoPE product G_t G_s^* = U_t ... U_{s+1}
-      - `pairwise_additive`: exact O(T^2) prefix-canceling commutative exp(sum_{j=s+1}^t log U_j)
-      - `geope_additive`   : prefix-dependent commutative exp(sum_{j=1}^t log U_j) exp(-sum_{j=1}^s log U_j)
+    Supports three causal isolation modes:
+      1. End-to-end (`frozen_streams=None, perturb_layer=None`): recomputes clocks and `omega_na` at every
+         layer from upstream perturbed activations (v1.3 end-to-end response).
+      2. Frozen-stream all-layer (`frozen_streams=<captured>, perturb_layer=None`): forces EVERY layer to
+         replay the exact `(g_clk_full, g_na_spin, omega_na)` stream captured during the clean `ordered` pass.
+      3. Frozen-stream single-layer (`frozen_streams=<captured>, perturb_layer=L`): keeps all layers != L
+         strictly `ordered` and applies `operator_mode` ONLY at layer L on identical input activations AND
+         identical rotation streams.
+    Note: `pairwise_additive` restores exact shared-prefix cancellation (0 deg 1-step suffix error) while
+    simultaneously dropping within-interval commutators AND breaking interval cocycle composition
+    `G_{t,s} G_{s,r} = G_{t,r}`.
     """
     assert operator_mode in ("ordered", "pairwise_additive", "geope_additive")
     B, T = idx.shape
@@ -896,19 +905,27 @@ def forward_124m_short_operator_diagnostic(
     q_idx = torch.arange(T, device=idx.device).view(1, 1, T, 1)
     k_idx = torch.arange(T, device=idx.device).view(1, 1, 1, T)
     causal_mask = k_idx > q_idx
+    captured: List[Tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = []
 
-    for blk in model.blocks:
+    for li, blk in enumerate(model.blocks):
         attn = blk.attn
         xn = blk.norm1(x)
         qkv = attn.qkv_compact(xn).view(B, T, attn.n_heads, 184)
-        g_clk_full, g_na_spin, _ = attn._compute_clocks(xn, prev_ema=None)
+        if frozen_streams is not None:
+            g_clk_full, g_na_spin, omega_na = frozen_streams[li]
+        else:
+            g_clk_full, g_na_spin, _ = attn._compute_clocks(xn, prev_ema=None)
+            omega_na = attn._compute_omega_na(xn, g_na_spin)  # (B, H_gr, N_NA_BLOCKS, T, 3) fp32
+        if return_streams:
+            captured.append((g_clk_full.detach().clone(), g_na_spin.detach().clone(), omega_na.detach().clone()))
+
         clock = torch.cumsum(g_clk_full, dim=-1)  # (B, H, T) fp32
         lambdas = attn.get_lambdas_full()
         eff_split = bool(attn.split_bf16 and qkv.dtype == torch.bfloat16)
         vault_dekker = attn.vault_lambda > 0.0
+        layer_op = operator_mode if (perturb_layer is None or li == perturb_layer) else "ordered"
 
-        omega_na = attn._compute_omega_na(xn, g_na_spin)  # (B, H_gr, N_NA_BLOCKS, T, 3) fp32
-        if operator_mode == "ordered":
+        if layer_op == "ordered":
             g_l_na = fast_cayley_quat_scan(omega_na)
             q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
                 qkv, g_l_na, clock, lambdas, attn.inv_freq,
@@ -918,7 +935,7 @@ def forward_124m_short_operator_diagnostic(
             out_btd = _graded_out_64_fwd_op(
                 attn_out, g_l_na, clock, attn.inv_freq, attn.n_vault, attn.n_abelian, attn.n_na_blocks, True
             )
-        elif operator_mode == "geope_additive":
+        elif layer_op == "geope_additive":
             g_l_na = quat_exp(torch.cumsum(log_quat_cayley(omega_na), dim=3))
             q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
                 qkv, g_l_na, clock, lambdas, attn.inv_freq,
@@ -937,11 +954,9 @@ def forward_124m_short_operator_diagnostic(
                 attn.n_vault, attn.n_abelian, attn.n_na_blocks, eff_split, vault_dekker, True,
             )
             attn_out = F.scaled_dot_product_attention(q_64, k_64, v_64, is_causal=True)
-            # Replace Role-3 heads (h >= h_na_start) with exact pairwise-additive operator
             h_na_start = attn.n_vault + attn.n_abelian
             h_na = attn.n_graded
             s_na = slice(h_na_start, attn.n_heads)
-            # q_64/k_64 on Role 3 already carry Q_SCALE_60_TO_64 on ch 0..59 and exact Dekker 60+4 on ch 60..63!
             q_na = q_64[:, s_na].float()  # (B, H_na, T, 64)
             k_na = k_64[:, s_na].float()
             v_na = v_64[:, s_na].float()
@@ -972,7 +987,10 @@ def forward_124m_short_operator_diagnostic(
         x = x + attn.o_proj(out_btd)
         x = x + blk.mlp(blk.norm2(x))
 
-    return model.lm_head(model.final_norm(x))
+    logits = model.lm_head(model.final_norm(x))
+    if return_streams:
+        return logits, captured
+    return logits
 
 
 def freeze_all_gauge_clock_and_decay_parameters(model: Model124M) -> Dict[str, int]:
@@ -2439,6 +2457,214 @@ if HAS_MODAL:
             "est_usd": round(wall_sec * H100_RATE_PER_SEC, 3),
         }
 
+    @app.function(
+        image=image,
+        gpu="H100",
+        timeout=1800,
+        volumes={"/cache": data_vol},
+    )
+    def run_v14_frozen_t64_and_hybrid_audit(
+        seeds: Sequence[int] = (0, 1, 2),
+        python_mix_frac: float = 0.15,
+        steps: int = 7630,
+        eval_hybrid_unadapted: bool = False,
+    ) -> Dict[str, Any]:
+        """v1.4 H100 pre-flight Triton parity for 4-role hybrid + unconfounded frozen-stream & layer-by-layer T=64 diag."""
+        torch.set_float32_matmul_precision("high")
+        t0 = time.time()
+        data_vol.reload()
+        cache_dir = Path("/cache/fineweb_edu_gpt2")
+        val_mm = np.memmap(cache_dir / "val_5M.bin", dtype=np.uint16, mode="r")
+        code_mm = np.memmap(cache_dir / "val_python_structured_2M.bin", dtype=np.uint16, mode="r")
+        cues = json.loads((cache_dir / "cues_meta.json").read_text())
+        mix_tag = f"_py{int(round(python_mix_frac * 100))}" if python_mix_frac > 0.0 else ""
+        ckpt_dir = Path("/cache/gauge_checkpoints")
+
+        # 1. Exact GPU fp32 Triton fwd + bwd + KV parity check for `split_4role_so3_hybrid_dekker_60_4`
+        torch.manual_seed(1401)
+        m_cpu = build_124m_model("split_4role_so3_hybrid_dekker_60_4").float()
+        m_gpu = build_124m_model("split_4role_so3_hybrid_dekker_60_4").float()
+        m_gpu.load_state_dict(m_cpu.state_dict())
+        m_gpu = m_gpu.to("cuda")
+        x_chk = torch.randint(0, 50304, (2, 32))
+        y_chk = torch.randint(0, 50304, (2, 32))
+        l_cpu, loss_cpu, _ = m_cpu(x_chk, targets=y_chk)
+        loss_cpu.backward()
+        l_gpu, loss_gpu, _ = m_gpu(x_chk.cuda(), targets=y_chk.cuda())
+        loss_gpu.backward()
+        fwd_rel_err = float((l_gpu.detach().cpu() - l_cpu.detach()).norm().item() / max(1e-8, l_cpu.detach().norm().item()))
+        ax_grad_err = float(
+            (m_gpu.blocks[0].attn.axis_proj.weight.grad.cpu() - m_cpu.blocks[0].attn.axis_proj.weight.grad).norm().item()
+            / max(1e-8, m_cpu.blocks[0].attn.axis_proj.weight.grad.norm().item())
+        )
+        qkv_grad_err = float(
+            (m_gpu.blocks[0].attn.qkv_compact.weight.grad.cpu() - m_cpu.blocks[0].attn.qkv_compact.weight.grad).norm().item()
+            / max(1e-8, m_cpu.blocks[0].attn.qkv_compact.weight.grad.norm().item())
+        )
+        # Verify KV cache parity on GPU fp32
+        m_gpu.eval()
+        with torch.no_grad():
+            xg = x_chk.cuda()
+            lg_full, _, _ = m_gpu(xg)
+            cache = m_gpu.init_kv_cache(batch_size=2, max_seq_len=64, device="cuda", dtype=torch.float32)
+            l_pref = m_gpu.forward_with_kv_cache(xg[:, :20], cache)
+            decs = [l_pref] + [m_gpu.forward_with_kv_cache(xg[:, t : t + 1], cache) for t in range(20, 32)]
+            lg_kv = torch.cat(decs, dim=1)
+            kv_rel_err = float((lg_kv - lg_full[:, 19:, :]).norm().item() / max(1e-8, lg_full[:, 19:, :].norm().item()))
+        assert fwd_rel_err < 1e-4 and ax_grad_err < 1e-4 and qkv_grad_err < 1e-4 and kv_rel_err < 1e-4, (
+            f"4-role Triton parity failed: fwd={fwd_rel_err}, ax_g={ax_grad_err}, qkv_g={qkv_grad_err}, kv={kv_rel_err}"
+        )
+        triton_parity = {
+            "arm": "split_4role_so3_hybrid_dekker_60_4",
+            "params": m_cpu.count_parameters(),
+            "d_ff": m_cpu.d_ff,
+            "fwd_fp32_rel_err": fwd_rel_err,
+            "axis_proj_bwd_fp32_rel_err": ax_grad_err,
+            "qkv_compact_bwd_fp32_rel_err": qkv_grad_err,
+            "kv_cache_fp32_rel_err": kv_rel_err,
+        }
+        print(f"[4-role GPU Triton Parity PASS] {triton_parity}", flush=True)
+        del m_cpu, m_gpu
+        torch.cuda.empty_cache()
+
+        # 2. Unconfounded Frozen-Stream All-Layer + Single-Layer-at-a-Time T=64 3-Operator Diagnostic
+        rng_d = np.random.default_rng(202612)
+        T_diag = 64
+        n_diag = 256
+        fw_starts = rng_d.integers(0, len(val_mm) - T_diag - 2, size=n_diag)
+        py_starts = rng_d.integers(0, len(code_mm) - T_diag - 2, size=n_diag)
+        fw_x = torch.from_numpy(np.stack([val_mm[st : st + T_diag] for st in fw_starts]).astype(np.int64)).cuda()
+        fw_y = torch.from_numpy(np.stack([val_mm[st + 1 : st + 1 + T_diag] for st in fw_starts]).astype(np.int64)).cuda()
+        py_x = torch.from_numpy(np.stack([code_mm[st : st + T_diag] for st in py_starts]).astype(np.int64)).cuda()
+        py_y = torch.from_numpy(np.stack([code_mm[st + 1 : st + 1 + T_diag] for st in py_starts]).astype(np.int64)).cuda()
+
+        t64_unconfounded: List[Dict[str, Any]] = []
+        for s in seeds:
+            ckpt_path = ckpt_dir / f"split_pure_so3_dekker_60_4_124m{mix_tag}_{steps}steps_s{s}.pt"
+            if not ckpt_path.exists():
+                continue
+            m = load_saved_gauge_checkpoint(ckpt_path, device="cuda", dtype=torch.float32)
+            assert isinstance(m, GradedGaugeBPETransformer124M)
+            n_layers = len(m.blocks)
+            seed_rec: Dict[str, Any] = {"seed": s, "T": T_diag, "n_seqs": n_diag, "n_layers": n_layers}
+            for split_name, xs_t, ys_t in (("fineweb", fw_x, fw_y), ("python", py_x, py_y)):
+                ord_sum = 0.0
+                e2e_sums = {"pairwise_additive": 0.0, "geope_additive": 0.0}
+                fzn_sums = {"pairwise_additive": 0.0, "geope_additive": 0.0}
+                layer_sums = {
+                    "pairwise_additive": [0.0] * n_layers,
+                    "geope_additive": [0.0] * n_layers,
+                }
+                tot_tok = 0
+                for i0 in range(0, n_diag, 32):
+                    xb = xs_t[i0 : i0 + 32]
+                    yb = ys_t[i0 : i0 + 32]
+                    tot_tok += yb.numel()
+                    logits_ord, streams = forward_124m_short_operator_diagnostic(
+                        m, xb, "ordered", frozen_streams=None, perturb_layer=None, return_streams=True
+                    )
+                    ord_sum += float(F.cross_entropy(logits_ord.reshape(-1, logits_ord.shape[-1]), yb.reshape(-1), reduction="sum").item())
+                    for op_mode in ("pairwise_additive", "geope_additive"):
+                        lg_e2e = forward_124m_short_operator_diagnostic(m, xb, op_mode, frozen_streams=None, perturb_layer=None)
+                        e2e_sums[op_mode] += float(F.cross_entropy(lg_e2e.reshape(-1, lg_e2e.shape[-1]), yb.reshape(-1), reduction="sum").item())
+                        lg_fzn = forward_124m_short_operator_diagnostic(m, xb, op_mode, frozen_streams=streams, perturb_layer=None)
+                        fzn_sums[op_mode] += float(F.cross_entropy(lg_fzn.reshape(-1, lg_fzn.shape[-1]), yb.reshape(-1), reduction="sum").item())
+                        for li in range(n_layers):
+                            lg_li = forward_124m_short_operator_diagnostic(m, xb, op_mode, frozen_streams=streams, perturb_layer=li)
+                            layer_sums[op_mode][li] += float(F.cross_entropy(lg_li.reshape(-1, lg_li.shape[-1]), yb.reshape(-1), reduction="sum").item())
+
+                ord_loss = ord_sum / tot_tok
+                def _pack(p_loss: float, g_loss: float) -> Dict[str, float]:
+                    dp = p_loss - ord_loss
+                    dg = g_loss - ord_loss
+                    dgp = g_loss - p_loss
+                    return {
+                        "ordered": round(ord_loss, 5),
+                        "pairwise_additive": round(p_loss, 5),
+                        "geope_additive": round(g_loss, 5),
+                        "delta_pairwise_minus_ordered": round(dp, 5),
+                        "delta_geope_minus_ordered": round(dg, 5),
+                        "delta_geope_minus_pairwise": round(dgp, 5),
+                        "within_interval_share": round(dp / dg, 4) if abs(dg) > 1e-12 else 0.0,
+                    }
+
+                per_layer_pair = [round(layer_sums["pairwise_additive"][li] / tot_tok - ord_loss, 5) for li in range(n_layers)]
+                per_layer_geope = [round(layer_sums["geope_additive"][li] / tot_tok - ord_loss, 5) for li in range(n_layers)]
+                sum_pair = sum(layer_sums["pairwise_additive"][li] / tot_tok - ord_loss for li in range(n_layers))
+                sum_geope = sum(layer_sums["geope_additive"][li] / tot_tok - ord_loss for li in range(n_layers))
+                seed_rec[split_name] = {
+                    "end_to_end": _pack(e2e_sums["pairwise_additive"] / tot_tok, e2e_sums["geope_additive"] / tot_tok),
+                    "frozen_stream_all_layers": _pack(fzn_sums["pairwise_additive"] / tot_tok, fzn_sums["geope_additive"] / tot_tok),
+                    "single_layer_frozen_stream": {
+                        "per_layer_delta_pairwise_minus_ordered": per_layer_pair,
+                        "per_layer_delta_geope_minus_ordered": per_layer_geope,
+                        "sum_delta_pairwise_minus_ordered": round(sum_pair, 5),
+                        "sum_delta_geope_minus_ordered": round(sum_geope, 5),
+                        "sum_delta_geope_minus_pairwise": round(sum_geope - sum_pair, 5),
+                        "sum_within_interval_share": round(sum_pair / sum_geope, 4) if abs(sum_geope) > 1e-12 else 0.0,
+                    },
+                }
+            t64_unconfounded.append(seed_rec)
+            fw_f = seed_rec["fineweb"]["frozen_stream_all_layers"]
+            fw_1 = seed_rec["fineweb"]["single_layer_frozen_stream"]
+            py_f = seed_rec["python"]["frozen_stream_all_layers"]
+            py_1 = seed_rec["python"]["single_layer_frozen_stream"]
+            print(
+                f"[v1.4 Frozen T=64 s{s}] FW fzn_all={fw_f['delta_pairwise_minus_ordered']:+.4f}/{fw_f['delta_geope_minus_ordered']:+.4f} ({fw_f['within_interval_share']*100:.1f}%) "
+                f"1-layer_sum={fw_1['sum_delta_pairwise_minus_ordered']:+.4f}/{fw_1['sum_delta_geope_minus_ordered']:+.4f} ({fw_1['sum_within_interval_share']*100:.1f}%) || "
+                f"Py fzn_all={py_f['delta_pairwise_minus_ordered']:+.4f}/{py_f['delta_geope_minus_ordered']:+.4f} ({py_f['within_interval_share']*100:.1f}%) "
+                f"1-layer_sum={py_1['sum_delta_pairwise_minus_ordered']:+.4f}/{py_1['sum_delta_geope_minus_ordered']:+.4f} ({py_1['sum_within_interval_share']*100:.1f}%)",
+                flush=True,
+            )
+            del m
+            torch.cuda.empty_cache()
+
+        # 3. Optional 0-step unadapted retrieval on newly trained 4-role hybrid checkpoints
+        hybrid_unadapted: List[Dict[str, Any]] = []
+        if eval_hybrid_unadapted:
+            arm_h = "split_4role_so3_hybrid_dekker_60_4"
+            for s in seeds:
+                ckpt_path = ckpt_dir / f"{arm_h}_124m{mix_tag}_{steps}steps_s{s}.pt"
+                if not ckpt_path.exists():
+                    continue
+                m = load_saved_gauge_checkpoint(ckpt_path, device="cuda", dtype=torch.bfloat16)
+                zs_raw = evaluate_bpe_long_context_kv(
+                    m, val_tokens=val_mm, cue_bundle=cues, seq_lengths=(1024, 4096, 8192, 16384), batch_size=16, n_eval=128, device="cuda"
+                )
+                fs_raw = evaluate_bpe_fewshot_unadapted_kv(
+                    m, val_tokens=val_mm, cue_bundle=cues, seq_lengths=(1024, 4096, 8192, 16384), batch_size=16, n_eval=128, n_shots=3, device="cuda"
+                )
+                m.set_vault_mscale(True, orig_max_len=1024)
+                zs_scaled = evaluate_bpe_long_context_kv(
+                    m, val_tokens=val_mm, cue_bundle=cues, seq_lengths=(4096, 8192, 16384), batch_size=16, n_eval=128, device="cuda"
+                )
+                fs_scaled = evaluate_bpe_fewshot_unadapted_kv(
+                    m, val_tokens=val_mm, cue_bundle=cues, seq_lengths=(4096, 8192, 16384), batch_size=16, n_eval=128, n_shots=3, device="cuda"
+                )
+                m.set_vault_mscale(False, orig_max_len=1024)
+                hybrid_unadapted.append(
+                    {
+                        "arm": arm_h,
+                        "seed": s,
+                        "steps": steps,
+                        "zero_shot_unadapted_raw": zs_raw,
+                        "zero_shot_unadapted_scaled": zs_scaled,
+                        "fewshot3_unadapted_raw": fs_raw,
+                        "fewshot3_unadapted_scaled": fs_scaled,
+                    }
+                )
+                del m
+                torch.cuda.empty_cache()
+
+        wall_sec = round(time.time() - t0, 2)
+        return {
+            "triton_4role_parity": triton_parity,
+            "t64_unconfounded_operator_diagnostic": t64_unconfounded,
+            "hybrid_unadapted_retrieval": hybrid_unadapted,
+            "wall_sec": wall_sec,
+            "est_usd": round(wall_sec * H100_RATE_PER_SEC, 3),
+        }
+
     @app.local_entrypoint()
     def main(
         mode: str = "triton-smoke",
@@ -2521,4 +2747,18 @@ if HAS_MODAL:
             print(f"Saved -> {out_path} (${res['est_usd']:.2f}, {res['wall_sec']:.1f}s)")
             return
 
-        raise ValueError(f"Unknown mode {mode!r}; expected 'triton-smoke', 'train', or 'v13-unadapted-eval'")
+        if mode == "v14-diag":
+            seed_list = [int(s.strip()) for s in seeds.split(",") if s.strip()] if seeds else [0, 1, 2]
+            res = run_v14_frozen_t64_and_hybrid_audit.remote(
+                seeds=seed_list,
+                python_mix_frac=python_mix_frac,
+                steps=steps,
+                eval_hybrid_unadapted=(out_tag == "with_hybrid"),
+            )
+            fname = "v14_frozen_t64_and_hybrid_unadapted.json" if out_tag == "with_hybrid" else "v14_frozen_t64_and_parity.json"
+            out_path = out_dir / fname
+            out_path.write_text(json.dumps(res, indent=2))
+            print(f"Saved -> {out_path} (${res['est_usd']:.2f}, {res['wall_sec']:.1f}s)")
+            return
+
+        raise ValueError(f"Unknown mode {mode!r}; expected 'triton-smoke', 'train', 'v13-unadapted-eval', or 'v14-diag'")

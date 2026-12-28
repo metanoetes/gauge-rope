@@ -461,6 +461,7 @@ if HAS_TRITON:
         VAULT_DEKKER: tl.constexpr,
         BLOCK_T: tl.constexpr,
         ROTATE_NA_V: tl.constexpr = True,
+        N_NA_V_HEADS: tl.constexpr = 16,
     ):
         """CTA-uniform role-split forward QKV + 60+4 Dekker assembly (`d_head = 64`)."""
         pid_bh = tl.program_id(0).to(tl.int64)
@@ -640,17 +641,23 @@ if HAS_TRITON:
                 tl.store(K_ptr + out_row + ch_nb + 2, kr2, mask=mask_nb)
                 tl.store(K_ptr + out_row + ch_nb + 3, kr3, mask=mask_nb)
 
-                # V inverse SO(3) sandwich (or identity passthrough for Q/K-only ablation)
+                # V inverse SO(3) sandwich (full QKV, Q/K-only, or per-head 4-role hybrid h_na < N_NA_V_HEADS)
                 nv0 = tl.load(QKV_ptr + in_row + 120 + ch_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
                 nv1 = tl.load(QKV_ptr + in_row + 120 + ch_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
                 nv2 = tl.load(QKV_ptr + in_row + 120 + ch_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
                 nv3 = tl.load(QKV_ptr + in_row + 120 + ch_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
                 if ROTATE_NA_V:
-                    vr0, vr1, vr2, vr3 = _qact_so3_inline(g0, -g1, -g2, -g3, nv0, nv1, nv2, nv3)
-                    tl.store(V_ptr + out_row + ch_nb + 0, vr0, mask=mask_nb)
-                    tl.store(V_ptr + out_row + ch_nb + 1, vr1, mask=mask_nb)
-                    tl.store(V_ptr + out_row + ch_nb + 2, vr2, mask=mask_nb)
-                    tl.store(V_ptr + out_row + ch_nb + 3, vr3, mask=mask_nb)
+                    if h_na < N_NA_V_HEADS:
+                        vr0, vr1, vr2, vr3 = _qact_so3_inline(g0, -g1, -g2, -g3, nv0, nv1, nv2, nv3)
+                        tl.store(V_ptr + out_row + ch_nb + 0, vr0, mask=mask_nb)
+                        tl.store(V_ptr + out_row + ch_nb + 1, vr1, mask=mask_nb)
+                        tl.store(V_ptr + out_row + ch_nb + 2, vr2, mask=mask_nb)
+                        tl.store(V_ptr + out_row + ch_nb + 3, vr3, mask=mask_nb)
+                    else:
+                        tl.store(V_ptr + out_row + ch_nb + 0, nv0, mask=mask_nb)
+                        tl.store(V_ptr + out_row + ch_nb + 1, nv1, mask=mask_nb)
+                        tl.store(V_ptr + out_row + ch_nb + 2, nv2, mask=mask_nb)
+                        tl.store(V_ptr + out_row + ch_nb + 3, nv3, mask=mask_nb)
                 else:
                     tl.store(V_ptr + out_row + ch_nb + 0, nv0, mask=mask_nb)
                     tl.store(V_ptr + out_row + ch_nb + 1, nv1, mask=mask_nb)
@@ -682,6 +689,7 @@ if HAS_TRITON:
         VAULT_DEKKER: tl.constexpr,
         BLOCK_T: tl.constexpr,
         ROTATE_NA_V: tl.constexpr = True,
+        N_NA_V_HEADS: tl.constexpr = 16,
     ):
         """Exact CTA-uniform role-split backward for `_graded_qkv_60_4_fwd_kernel`."""
         pid_bh = tl.program_id(0).to(tl.int64)
@@ -914,37 +922,53 @@ if HAS_TRITON:
                 kr0, kr1, kr2, kr3 = _qmul_inline(nky0, -nky1, -nky2, -nky3, ndk0, ndk1, ndk2, ndk3)
                 a0, a1, a2, a3 = a0 + kl0 + kr0, a1 + kl1 + kr1, a2 + kl2 + kr2, a3 + kl3 + kr3
 
-                # Stage B3: V (or identity passthrough for Q/K-only ablation)
+                # Stage B3: V (full QKV, Q/K-only, or per-head 4-role hybrid h_na < N_NA_V_HEADS)
                 ndv0 = tl.load(DV_ptr + out_row + ch_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
                 ndv1 = tl.load(DV_ptr + out_row + ch_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
                 ndv2 = tl.load(DV_ptr + out_row + ch_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
                 ndv3 = tl.load(DV_ptr + out_row + ch_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
                 if ROTATE_NA_V:
-                    gv0, gv1, gv2, gv3 = _qact_so3_inline(g0, g1, g2, g3, ndv0, ndv1, ndv2, ndv3)
-                    tl.store(DQKV_ptr + in_row + 120 + ch_nb + 0, gv0, mask=mask_nb)
-                    tl.store(DQKV_ptr + in_row + 120 + ch_nb + 1, gv1, mask=mask_nb)
-                    tl.store(DQKV_ptr + in_row + 120 + ch_nb + 2, gv2, mask=mask_nb)
-                    tl.store(DQKV_ptr + in_row + 120 + ch_nb + 3, gv3, mask=mask_nb)
+                    if h_na < N_NA_V_HEADS:
+                        gv0, gv1, gv2, gv3 = _qact_so3_inline(g0, g1, g2, g3, ndv0, ndv1, ndv2, ndv3)
+                        tl.store(DQKV_ptr + in_row + 120 + ch_nb + 0, gv0, mask=mask_nb)
+                        tl.store(DQKV_ptr + in_row + 120 + ch_nb + 1, gv1, mask=mask_nb)
+                        tl.store(DQKV_ptr + in_row + 120 + ch_nb + 2, gv2, mask=mask_nb)
+                        tl.store(DQKV_ptr + in_row + 120 + ch_nb + 3, gv3, mask=mask_nb)
 
-                    nv0 = tl.load(QKV_ptr + in_row + 120 + ch_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
-                    nv1 = tl.load(QKV_ptr + in_row + 120 + ch_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
-                    nv2 = tl.load(QKV_ptr + in_row + 120 + ch_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
-                    nv3 = tl.load(QKV_ptr + in_row + 120 + ch_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
-                    nvy0, nvy1, nvy2, nvy3 = _qact_so3_inline(g0, -g1, -g2, -g3, nv0, nv1, nv2, nv3)
-                    vl0, vl1, vl2, vl3 = _qmul_inline(nvy0, nvy1, nvy2, nvy3, ndv0, -ndv1, -ndv2, -ndv3)
-                    vr0, vr1, vr2, vr3 = _qmul_inline(nvy0, -nvy1, -nvy2, -nvy3, ndv0, ndv1, ndv2, ndv3)
-                    a0, a1, a2, a3 = a0 + vl0 + vr0, a1 + vl1 + vr1, a2 + vl2 + vr2, a3 + vl3 + vr3
+                        nv0 = tl.load(QKV_ptr + in_row + 120 + ch_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
+                        nv1 = tl.load(QKV_ptr + in_row + 120 + ch_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                        nv2 = tl.load(QKV_ptr + in_row + 120 + ch_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                        nv3 = tl.load(QKV_ptr + in_row + 120 + ch_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
+                        nvy0, nvy1, nvy2, nvy3 = _qact_so3_inline(g0, -g1, -g2, -g3, nv0, nv1, nv2, nv3)
+                        vl0, vl1, vl2, vl3 = _qmul_inline(nvy0, nvy1, nvy2, nvy3, ndv0, -ndv1, -ndv2, -ndv3)
+                        vr0, vr1, vr2, vr3 = _qmul_inline(nvy0, -nvy1, -nvy2, -nvy3, ndv0, ndv1, ndv2, ndv3)
+                        dg0, dg1, dg2, dg3 = _qmul_inline(
+                            g0, g1, g2, g3, a0 + vl0 + vr0, a1 + vl1 + vr1, a2 + vl2 + vr2, a3 + vl3 + vr3
+                        )
+                        tl.store(DGL_ptr + g_off + 0, dg0, mask=mask_nb)
+                        tl.store(DGL_ptr + g_off + 1, dg1, mask=mask_nb)
+                        tl.store(DGL_ptr + g_off + 2, dg2, mask=mask_nb)
+                        tl.store(DGL_ptr + g_off + 3, dg3, mask=mask_nb)
+                    else:
+                        tl.store(DQKV_ptr + in_row + 120 + ch_nb + 0, ndv0, mask=mask_nb)
+                        tl.store(DQKV_ptr + in_row + 120 + ch_nb + 1, ndv1, mask=mask_nb)
+                        tl.store(DQKV_ptr + in_row + 120 + ch_nb + 2, ndv2, mask=mask_nb)
+                        tl.store(DQKV_ptr + in_row + 120 + ch_nb + 3, ndv3, mask=mask_nb)
+                        dg0, dg1, dg2, dg3 = _qmul_inline(g0, g1, g2, g3, a0, a1, a2, a3)
+                        tl.store(DGL_ptr + g_off + 0, dg0, mask=mask_nb)
+                        tl.store(DGL_ptr + g_off + 1, dg1, mask=mask_nb)
+                        tl.store(DGL_ptr + g_off + 2, dg2, mask=mask_nb)
+                        tl.store(DGL_ptr + g_off + 3, dg3, mask=mask_nb)
                 else:
                     tl.store(DQKV_ptr + in_row + 120 + ch_nb + 0, ndv0, mask=mask_nb)
                     tl.store(DQKV_ptr + in_row + 120 + ch_nb + 1, ndv1, mask=mask_nb)
                     tl.store(DQKV_ptr + in_row + 120 + ch_nb + 2, ndv2, mask=mask_nb)
                     tl.store(DQKV_ptr + in_row + 120 + ch_nb + 3, ndv3, mask=mask_nb)
-
-                dg0, dg1, dg2, dg3 = _qmul_inline(g0, g1, g2, g3, a0, a1, a2, a3)
-                tl.store(DGL_ptr + g_off + 0, dg0, mask=mask_nb)
-                tl.store(DGL_ptr + g_off + 1, dg1, mask=mask_nb)
-                tl.store(DGL_ptr + g_off + 2, dg2, mask=mask_nb)
-                tl.store(DGL_ptr + g_off + 3, dg3, mask=mask_nb)
+                    dg0, dg1, dg2, dg3 = _qmul_inline(g0, g1, g2, g3, a0, a1, a2, a3)
+                    tl.store(DGL_ptr + g_off + 0, dg0, mask=mask_nb)
+                    tl.store(DGL_ptr + g_off + 1, dg1, mask=mask_nb)
+                    tl.store(DGL_ptr + g_off + 2, dg2, mask=mask_nb)
+                    tl.store(DGL_ptr + g_off + 3, dg3, mask=mask_nb)
 
     @triton.jit
     def _graded_out_64_fwd_kernel(
@@ -961,6 +985,7 @@ if HAS_TRITON:
         NA_LANES: tl.constexpr,
         BLOCK_T: tl.constexpr,
         ROTATE_NA_V: tl.constexpr = True,
+        N_NA_V_HEADS: tl.constexpr = 16,
     ):
         """CTA-uniform role-split output un-rotation + transpose (B,H,T,64) -> (B,T,H*64)."""
         pid_bh = tl.program_id(0).to(tl.int64)
@@ -1031,16 +1056,22 @@ if HAS_TRITON:
                 nx2 = tl.load(X_ptr + in_row + ch_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
                 nx3 = tl.load(X_ptr + in_row + ch_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
                 if ROTATE_NA_V:
-                    g_off = (((b * H_NA + h_na) * N_NA_BLOCKS + offs_nb[None, :]) * T + offs_t64[:, None]) * 4
-                    g0 = tl.load(GL_ptr + g_off + 0, mask=mask_nb, other=1.0).to(tl.float32)
-                    g1 = tl.load(GL_ptr + g_off + 1, mask=mask_nb, other=0.0).to(tl.float32)
-                    g2 = tl.load(GL_ptr + g_off + 2, mask=mask_nb, other=0.0).to(tl.float32)
-                    g3 = tl.load(GL_ptr + g_off + 3, mask=mask_nb, other=0.0).to(tl.float32)
-                    ny0, ny1, ny2, ny3 = _qact_so3_inline(g0, g1, g2, g3, nx0, nx1, nx2, nx3)
-                    tl.store(Y_ptr + out_row + ch_nb + 0, ny0, mask=mask_nb)
-                    tl.store(Y_ptr + out_row + ch_nb + 1, ny1, mask=mask_nb)
-                    tl.store(Y_ptr + out_row + ch_nb + 2, ny2, mask=mask_nb)
-                    tl.store(Y_ptr + out_row + ch_nb + 3, ny3, mask=mask_nb)
+                    if h_na < N_NA_V_HEADS:
+                        g_off = (((b * H_NA + h_na) * N_NA_BLOCKS + offs_nb[None, :]) * T + offs_t64[:, None]) * 4
+                        g0 = tl.load(GL_ptr + g_off + 0, mask=mask_nb, other=1.0).to(tl.float32)
+                        g1 = tl.load(GL_ptr + g_off + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                        g2 = tl.load(GL_ptr + g_off + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                        g3 = tl.load(GL_ptr + g_off + 3, mask=mask_nb, other=0.0).to(tl.float32)
+                        ny0, ny1, ny2, ny3 = _qact_so3_inline(g0, g1, g2, g3, nx0, nx1, nx2, nx3)
+                        tl.store(Y_ptr + out_row + ch_nb + 0, ny0, mask=mask_nb)
+                        tl.store(Y_ptr + out_row + ch_nb + 1, ny1, mask=mask_nb)
+                        tl.store(Y_ptr + out_row + ch_nb + 2, ny2, mask=mask_nb)
+                        tl.store(Y_ptr + out_row + ch_nb + 3, ny3, mask=mask_nb)
+                    else:
+                        tl.store(Y_ptr + out_row + ch_nb + 0, nx0, mask=mask_nb)
+                        tl.store(Y_ptr + out_row + ch_nb + 1, nx1, mask=mask_nb)
+                        tl.store(Y_ptr + out_row + ch_nb + 2, nx2, mask=mask_nb)
+                        tl.store(Y_ptr + out_row + ch_nb + 3, nx3, mask=mask_nb)
                 else:
                     tl.store(Y_ptr + out_row + ch_nb + 0, nx0, mask=mask_nb)
                     tl.store(Y_ptr + out_row + ch_nb + 1, nx1, mask=mask_nb)
@@ -1065,6 +1096,7 @@ if HAS_TRITON:
         NA_LANES: tl.constexpr,
         BLOCK_T: tl.constexpr,
         ROTATE_NA_V: tl.constexpr = True,
+        N_NA_V_HEADS: tl.constexpr = 16,
     ):
         """Exact CTA-uniform role-split backward for `_graded_out_64_fwd_kernel`."""
         pid_bh = tl.program_id(0).to(tl.int64)
@@ -1154,30 +1186,41 @@ if HAS_TRITON:
                 ndy2 = tl.load(DY_ptr + out_row + ch_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
                 ndy3 = tl.load(DY_ptr + out_row + ch_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
                 if ROTATE_NA_V:
-                    g0 = tl.load(GL_ptr + g_off + 0, mask=mask_nb, other=1.0).to(tl.float32)
-                    g1 = tl.load(GL_ptr + g_off + 1, mask=mask_nb, other=0.0).to(tl.float32)
-                    g2 = tl.load(GL_ptr + g_off + 2, mask=mask_nb, other=0.0).to(tl.float32)
-                    g3 = tl.load(GL_ptr + g_off + 3, mask=mask_nb, other=0.0).to(tl.float32)
+                    if h_na < N_NA_V_HEADS:
+                        g0 = tl.load(GL_ptr + g_off + 0, mask=mask_nb, other=1.0).to(tl.float32)
+                        g1 = tl.load(GL_ptr + g_off + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                        g2 = tl.load(GL_ptr + g_off + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                        g3 = tl.load(GL_ptr + g_off + 3, mask=mask_nb, other=0.0).to(tl.float32)
 
-                    nx0 = tl.load(X_ptr + in_row + ch_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
-                    nx1 = tl.load(X_ptr + in_row + ch_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
-                    nx2 = tl.load(X_ptr + in_row + ch_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
-                    nx3 = tl.load(X_ptr + in_row + ch_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
+                        nx0 = tl.load(X_ptr + in_row + ch_nb + 0, mask=mask_nb, other=0.0).to(tl.float32)
+                        nx1 = tl.load(X_ptr + in_row + ch_nb + 1, mask=mask_nb, other=0.0).to(tl.float32)
+                        nx2 = tl.load(X_ptr + in_row + ch_nb + 2, mask=mask_nb, other=0.0).to(tl.float32)
+                        nx3 = tl.load(X_ptr + in_row + ch_nb + 3, mask=mask_nb, other=0.0).to(tl.float32)
 
-                    dx0, dx1, dx2, dx3 = _qact_so3_inline(g0, -g1, -g2, -g3, ndy0, ndy1, ndy2, ndy3)
-                    tl.store(DX_ptr + in_row + ch_nb + 0, dx0, mask=mask_nb)
-                    tl.store(DX_ptr + in_row + ch_nb + 1, dx1, mask=mask_nb)
-                    tl.store(DX_ptr + in_row + ch_nb + 2, dx2, mask=mask_nb)
-                    tl.store(DX_ptr + in_row + ch_nb + 3, dx3, mask=mask_nb)
+                        dx0, dx1, dx2, dx3 = _qact_so3_inline(g0, -g1, -g2, -g3, ndy0, ndy1, ndy2, ndy3)
+                        tl.store(DX_ptr + in_row + ch_nb + 0, dx0, mask=mask_nb)
+                        tl.store(DX_ptr + in_row + ch_nb + 1, dx1, mask=mask_nb)
+                        tl.store(DX_ptr + in_row + ch_nb + 2, dx2, mask=mask_nb)
+                        tl.store(DX_ptr + in_row + ch_nb + 3, dx3, mask=mask_nb)
 
-                    ny0, ny1, ny2, ny3 = _qact_so3_inline(g0, g1, g2, g3, nx0, nx1, nx2, nx3)
-                    l0, l1, l2, l3 = _qmul_inline(ndy0, ndy1, ndy2, ndy3, ny0, -ny1, -ny2, -ny3)
-                    r0, r1, r2, r3 = _qmul_inline(ndy0, -ndy1, -ndy2, -ndy3, ny0, ny1, ny2, ny3)
-                    dg0, dg1, dg2, dg3 = _qmul_inline(l0 + r0, l1 + r1, l2 + r2, l3 + r3, g0, g1, g2, g3)
-                    tl.store(DGL_ptr + g_off + 0, dg0, mask=mask_nb)
-                    tl.store(DGL_ptr + g_off + 1, dg1, mask=mask_nb)
-                    tl.store(DGL_ptr + g_off + 2, dg2, mask=mask_nb)
-                    tl.store(DGL_ptr + g_off + 3, dg3, mask=mask_nb)
+                        ny0, ny1, ny2, ny3 = _qact_so3_inline(g0, g1, g2, g3, nx0, nx1, nx2, nx3)
+                        l0, l1, l2, l3 = _qmul_inline(ndy0, ndy1, ndy2, ndy3, ny0, -ny1, -ny2, -ny3)
+                        r0, r1, r2, r3 = _qmul_inline(ndy0, -ndy1, -ndy2, -ndy3, ny0, ny1, ny2, ny3)
+                        dg0, dg1, dg2, dg3 = _qmul_inline(l0 + r0, l1 + r1, l2 + r2, l3 + r3, g0, g1, g2, g3)
+                        tl.store(DGL_ptr + g_off + 0, dg0, mask=mask_nb)
+                        tl.store(DGL_ptr + g_off + 1, dg1, mask=mask_nb)
+                        tl.store(DGL_ptr + g_off + 2, dg2, mask=mask_nb)
+                        tl.store(DGL_ptr + g_off + 3, dg3, mask=mask_nb)
+                    else:
+                        tl.store(DX_ptr + in_row + ch_nb + 0, ndy0, mask=mask_nb)
+                        tl.store(DX_ptr + in_row + ch_nb + 1, ndy1, mask=mask_nb)
+                        tl.store(DX_ptr + in_row + ch_nb + 2, ndy2, mask=mask_nb)
+                        tl.store(DX_ptr + in_row + ch_nb + 3, ndy3, mask=mask_nb)
+                        z_tile = tl.zeros([BLOCK_T, NA_LANES], dtype=tl.float32)
+                        tl.store(DGL_ptr + g_off + 0, z_tile, mask=mask_nb)
+                        tl.store(DGL_ptr + g_off + 1, z_tile, mask=mask_nb)
+                        tl.store(DGL_ptr + g_off + 2, z_tile, mask=mask_nb)
+                        tl.store(DGL_ptr + g_off + 3, z_tile, mask=mask_nb)
                 else:
                     tl.store(DX_ptr + in_row + ch_nb + 0, ndy0, mask=mask_nb)
                     tl.store(DX_ptr + in_row + ch_nb + 1, ndy1, mask=mask_nb)
@@ -1203,6 +1246,7 @@ def _graded_qkv_60_4_fwd_op(
     split_bf16: bool,
     vault_dekker: bool = False,
     rotate_na_v: bool = True,
+    n_na_v_heads: int = -1,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Role-split forward QKV + 60+4 Dekker assembly (`Vault` NoPE/Dekker / `Abelian` SO(2) / `Graded` SO(2)+SO(3))."""
     B, T, H, _ = qkv_compact.shape
@@ -1212,6 +1256,8 @@ def _graded_qkv_60_4_fwd_op(
         raise ValueError(f"Invalid head split n_vault={n_vault}, n_abelian={n_abelian} for H={H}")
     h_na_start = n_vault + n_abelian
     h_na = H - h_na_start
+    eff_v_heads = (h_na if rotate_na_v else 0) if n_na_v_heads < 0 else min(h_na, max(0, n_na_v_heads))
+    eff_rot_v = eff_v_heads > 0
     na_lanes = 8 if n_na_blocks <= 8 else 16
     if HAS_TRITON and qkv_compact.is_cuda:
         qkv_c = qkv_compact.contiguous()
@@ -1244,7 +1290,8 @@ def _graded_qkv_60_4_fwd_op(
             SPLIT_BF16=split_bf16,
             VAULT_DEKKER=vault_dekker,
             BLOCK_T=BLOCK_T,
-            ROTATE_NA_V=rotate_na_v,
+            ROTATE_NA_V=eff_rot_v,
+            N_NA_V_HEADS=eff_v_heads,
         )
         return q_out, k_out, v_out
 
@@ -1342,10 +1389,18 @@ def _graded_qkv_60_4_fwd_op(
                 B, h_na, T, 4 * n_na_blocks
             )
             k_out[:, s_na, :, na_start:60] = quat_act_so3(gl_inv, k_na).reshape(B, h_na, T, 4 * n_na_blocks)
-            if rotate_na_v:
+            if eff_v_heads >= h_na:
                 v_out[:, s_na, :, na_start:60] = quat_act_so3(gl_inv, v_na).reshape(B, h_na, T, 4 * n_na_blocks)
-            else:
+            elif eff_v_heads <= 0:
                 v_out[:, s_na, :, na_start:60] = v_in[:, s_na, :, na_start:60]
+            else:
+                v_rot = quat_act_so3(gl_inv[:, :eff_v_heads], v_na[:, :eff_v_heads]).reshape(
+                    B, eff_v_heads, T, 4 * n_na_blocks
+                )
+                v_out[:, h_na_start : h_na_start + eff_v_heads, :, na_start:60] = v_rot
+                v_out[:, h_na_start + eff_v_heads : H, :, na_start:60] = v_in[
+                    :, h_na_start + eff_v_heads : H, :, na_start:60
+                ]
 
     return (
         q_out.to(qkv_compact.dtype).contiguous(),
@@ -1367,6 +1422,7 @@ def _(
     split_bf16: bool,
     vault_dekker: bool = False,
     rotate_na_v: bool = True,
+    n_na_v_heads: int = -1,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     B, T, H, _ = qkv_compact.shape
     return (
@@ -1391,6 +1447,7 @@ def _graded_qkv_60_4_bwd_op(
     n_na_blocks: int,
     vault_dekker: bool = False,
     rotate_na_v: bool = True,
+    n_na_v_heads: int = -1,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     B, T, H, _ = qkv_compact.shape
     if not (1 <= n_na_blocks <= 15):
@@ -1399,6 +1456,8 @@ def _graded_qkv_60_4_bwd_op(
         raise ValueError(f"Invalid head split n_vault={n_vault}, n_abelian={n_abelian} for H={H}")
     h_na_start = n_vault + n_abelian
     h_na = H - h_na_start
+    eff_v_heads = (h_na if rotate_na_v else 0) if n_na_v_heads < 0 else min(h_na, max(0, n_na_v_heads))
+    eff_rot_v = eff_v_heads > 0
     na_lanes = 8 if n_na_blocks <= 8 else 16
     if HAS_TRITON and qkv_compact.is_cuda:
         dq_c, dk_c, dv_c = dq.contiguous(), dk.contiguous(), dv.contiguous()
@@ -1435,7 +1494,8 @@ def _graded_qkv_60_4_bwd_op(
             z_scale=Z_SCALE_64,
             VAULT_DEKKER=vault_dekker,
             BLOCK_T=BLOCK_T,
-            ROTATE_NA_V=rotate_na_v,
+            ROTATE_NA_V=eff_rot_v,
+            N_NA_V_HEADS=eff_v_heads,
         )
         return dqkv, dgl, dc, dlam
 
@@ -1562,13 +1622,25 @@ def _graded_qkv_60_4_bwd_op(
             ky = quat_act_so3(gl_inv, k_na)
             l_acc = quat_mul(qy, quat_conj(dq_na)) + quat_mul(ky, quat_conj(dk_na))
             r_acc = quat_mul(quat_conj(qy), dq_na) + quat_mul(quat_conj(ky), dk_na)
-            if rotate_na_v:
+            if eff_v_heads >= h_na:
                 dv_out[:, s_na, :, na_start:60] = quat_act_so3(gl_t, dv_na).reshape(B, h_na, T, 4 * n_na_blocks)
                 vy = quat_act_so3(gl_inv, v_na)
                 l_acc = l_acc + quat_mul(vy, quat_conj(dv_na))
                 r_acc = r_acc + quat_mul(quat_conj(vy), dv_na)
-            else:
+            elif eff_v_heads <= 0:
                 dv_out[:, s_na, :, na_start:60] = dv_f[:, s_na, :, na_start:60]
+            else:
+                dv_out[:, h_na_start : h_na_start + eff_v_heads, :, na_start:60] = quat_act_so3(
+                    gl_t[:, :eff_v_heads], dv_na[:, :eff_v_heads]
+                ).reshape(B, eff_v_heads, T, 4 * n_na_blocks)
+                dv_out[:, h_na_start + eff_v_heads : H, :, na_start:60] = dv_f[
+                    :, h_na_start + eff_v_heads : H, :, na_start:60
+                ]
+                vy_sub = quat_act_so3(gl_inv[:, :eff_v_heads], v_na[:, :eff_v_heads])
+                l_acc = l_acc.clone()
+                r_acc = r_acc.clone()
+                l_acc[:, :eff_v_heads] = l_acc[:, :eff_v_heads] + quat_mul(vy_sub, quat_conj(dv_na[:, :eff_v_heads]))
+                r_acc[:, :eff_v_heads] = r_acc[:, :eff_v_heads] + quat_mul(quat_conj(vy_sub), dv_na[:, :eff_v_heads])
             dgl = quat_mul(gl_t, l_acc + r_acc).permute(0, 1, 3, 2, 4).contiguous()
 
     dqkv = torch.cat(
@@ -1592,6 +1664,7 @@ def _(
     n_na_blocks: int,
     vault_dekker: bool = False,
     rotate_na_v: bool = True,
+    n_na_v_heads: int = -1,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     return (
         torch.empty_like(qkv_compact, memory_format=torch.contiguous_format),
@@ -1602,13 +1675,27 @@ def _(
 
 
 def _graded_qkv_setup(ctx: Any, inputs: Tuple[Any, ...], output: Any) -> None:
-    qkv_compact, g_l_na, clock_f32, lambdas_f32, inv_freq_f32, n_vault, n_abelian, n_na_blocks, _, vault_dekker, rotate_na_v = inputs
+    (
+        qkv_compact,
+        g_l_na,
+        clock_f32,
+        lambdas_f32,
+        inv_freq_f32,
+        n_vault,
+        n_abelian,
+        n_na_blocks,
+        _,
+        vault_dekker,
+        rotate_na_v,
+        n_na_v_heads,
+    ) = inputs
     ctx.save_for_backward(qkv_compact, g_l_na, clock_f32, lambdas_f32, inv_freq_f32)
     ctx.n_vault = n_vault
     ctx.n_abelian = n_abelian
     ctx.n_na_blocks = n_na_blocks
     ctx.vault_dekker = vault_dekker
     ctx.rotate_na_v = rotate_na_v
+    ctx.n_na_v_heads = n_na_v_heads
 
 
 def _graded_qkv_bwd(ctx: Any, dq: torch.Tensor, dk: torch.Tensor, dv: torch.Tensor):
@@ -1627,8 +1714,9 @@ def _graded_qkv_bwd(ctx: Any, dq: torch.Tensor, dk: torch.Tensor, dv: torch.Tens
         ctx.n_na_blocks,
         ctx.vault_dekker,
         ctx.rotate_na_v,
+        ctx.n_na_v_heads,
     )
-    return dqkv, dgl, dc, dlam, None, None, None, None, None, None, None
+    return dqkv, dgl, dc, dlam, None, None, None, None, None, None, None, None
 
 
 _graded_qkv_60_4_fwd_op.register_autograd(_graded_qkv_bwd, setup_context=_graded_qkv_setup)
@@ -1644,6 +1732,7 @@ def _graded_out_64_fwd_op(
     n_abelian: int,
     n_na_blocks: int,
     rotate_na_v: bool = True,
+    n_na_v_heads: int = -1,
 ) -> torch.Tensor:
     B, H, T, _ = x_bhtd.shape
     if not (1 <= n_na_blocks <= 15):
@@ -1652,6 +1741,8 @@ def _graded_out_64_fwd_op(
         raise ValueError(f"Invalid head split n_vault={n_vault}, n_abelian={n_abelian} for H={H}")
     h_na_start = n_vault + n_abelian
     h_na = H - h_na_start
+    eff_v_heads = (h_na if rotate_na_v else 0) if n_na_v_heads < 0 else min(h_na, max(0, n_na_v_heads))
+    eff_rot_v = eff_v_heads > 0
     na_lanes = 8 if n_na_blocks <= 8 else 16
     if HAS_TRITON and x_bhtd.is_cuda:
         x_c = x_bhtd.contiguous()
@@ -1673,7 +1764,8 @@ def _graded_out_64_fwd_op(
             N_NA_BLOCKS=n_na_blocks,
             NA_LANES=na_lanes,
             BLOCK_T=BLOCK_T,
-            ROTATE_NA_V=rotate_na_v,
+            ROTATE_NA_V=eff_rot_v,
+            N_NA_V_HEADS=eff_v_heads,
         )
         return y_out
 
@@ -1705,12 +1797,23 @@ def _graded_out_64_fwd_op(
                 y[:, s_na, :, 60:64] = apply_rotary(xf[:, s_na, :, 60:64], c_na[..., 30:32], s_na_sin[..., 30:32])
             else:
                 y[:, s_na, :, 60:64] = xf[:, s_na, :, 60:64]
-            if rotate_na_v:
+            if eff_v_heads >= h_na:
                 gl_t = g_l_na.float().permute(0, 1, 3, 2, 4)
                 x_na = xf[:, s_na, :, na_start:60].reshape(B, h_na, T, n_na_blocks, 4)
                 y[:, s_na, :, na_start:60] = quat_act_so3(gl_t, x_na).reshape(B, h_na, T, 4 * n_na_blocks)
-            else:
+            elif eff_v_heads <= 0:
                 y[:, s_na, :, na_start:60] = xf[:, s_na, :, na_start:60]
+            else:
+                gl_t = g_l_na.float().permute(0, 1, 3, 2, 4)
+                x_na_sub = xf[:, h_na_start : h_na_start + eff_v_heads, :, na_start:60].reshape(
+                    B, eff_v_heads, T, n_na_blocks, 4
+                )
+                y[:, h_na_start : h_na_start + eff_v_heads, :, na_start:60] = quat_act_so3(
+                    gl_t[:, :eff_v_heads], x_na_sub
+                ).reshape(B, eff_v_heads, T, 4 * n_na_blocks)
+                y[:, h_na_start + eff_v_heads : H, :, na_start:60] = xf[
+                    :, h_na_start + eff_v_heads : H, :, na_start:60
+                ]
     return y.transpose(1, 2).contiguous().view(B, T, H * 64).to(x_bhtd.dtype).contiguous()
 
 
@@ -1724,6 +1827,7 @@ def _(
     n_abelian: int,
     n_na_blocks: int,
     rotate_na_v: bool = True,
+    n_na_v_heads: int = -1,
 ) -> torch.Tensor:
     B, H, T, _ = x_bhtd.shape
     return x_bhtd.new_empty((B, T, H * 64))
@@ -1740,6 +1844,7 @@ def _graded_out_64_bwd_op(
     n_abelian: int,
     n_na_blocks: int,
     rotate_na_v: bool = True,
+    n_na_v_heads: int = -1,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     B, H, T, _ = x_bhtd.shape
     if not (1 <= n_na_blocks <= 15):
@@ -1748,6 +1853,8 @@ def _graded_out_64_bwd_op(
         raise ValueError(f"Invalid head split n_vault={n_vault}, n_abelian={n_abelian} for H={H}")
     h_na_start = n_vault + n_abelian
     h_na = H - h_na_start
+    eff_v_heads = (h_na if rotate_na_v else 0) if n_na_v_heads < 0 else min(h_na, max(0, n_na_v_heads))
+    eff_rot_v = eff_v_heads > 0
     na_lanes = 8 if n_na_blocks <= 8 else 16
     if HAS_TRITON and x_bhtd.is_cuda:
         dy_c = dy_btd.contiguous()
@@ -1775,7 +1882,8 @@ def _graded_out_64_bwd_op(
             N_NA_BLOCKS=n_na_blocks,
             NA_LANES=na_lanes,
             BLOCK_T=BLOCK_T,
-            ROTATE_NA_V=rotate_na_v,
+            ROTATE_NA_V=eff_rot_v,
+            N_NA_V_HEADS=eff_v_heads,
         )
         return dx, dgl, dc
 
@@ -1832,7 +1940,7 @@ def _graded_out_64_bwd_op(
             else:
                 dx[:, s_na, :, 60:64] = dy[:, s_na, :, 60:64]
 
-            if rotate_na_v:
+            if eff_v_heads >= h_na:
                 gl_t = g_l_na.float().permute(0, 1, 3, 2, 4)
                 x_na = xf[:, s_na, :, na_start:60].reshape(B, h_na, T, n_na_blocks, 4)
                 dy_na = dy[:, s_na, :, na_start:60].reshape(B, h_na, T, n_na_blocks, 4)
@@ -1841,8 +1949,26 @@ def _graded_out_64_bwd_op(
                 l_t = quat_mul(dy_na, quat_conj(y_na))
                 r_t = quat_mul(quat_conj(dy_na), y_na)
                 dgl = quat_mul(l_t + r_t, gl_t).permute(0, 1, 3, 2, 4).contiguous()
-            else:
+            elif eff_v_heads <= 0:
                 dx[:, s_na, :, na_start:60] = dy[:, s_na, :, na_start:60]
+            else:
+                gl_t = g_l_na.float().permute(0, 1, 3, 2, 4)[:, :eff_v_heads]
+                x_na_sub = xf[:, h_na_start : h_na_start + eff_v_heads, :, na_start:60].reshape(
+                    B, eff_v_heads, T, n_na_blocks, 4
+                )
+                dy_na_sub = dy[:, h_na_start : h_na_start + eff_v_heads, :, na_start:60].reshape(
+                    B, eff_v_heads, T, n_na_blocks, 4
+                )
+                dx[:, h_na_start : h_na_start + eff_v_heads, :, na_start:60] = quat_act_so3(
+                    quat_conj(gl_t), dy_na_sub
+                ).reshape(B, eff_v_heads, T, 4 * n_na_blocks)
+                dx[:, h_na_start + eff_v_heads : H, :, na_start:60] = dy[
+                    :, h_na_start + eff_v_heads : H, :, na_start:60
+                ]
+                y_na_sub = quat_act_so3(gl_t, x_na_sub)
+                l_t = quat_mul(dy_na_sub, quat_conj(y_na_sub))
+                r_t = quat_mul(quat_conj(dy_na_sub), y_na_sub)
+                dgl[:, :eff_v_heads] = quat_mul(l_t + r_t, gl_t).permute(0, 1, 3, 2, 4)
 
     return dx.to(x_bhtd.dtype).contiguous(), dgl.contiguous(), dc.contiguous()
 
@@ -1858,6 +1984,7 @@ def _(
     n_abelian: int,
     n_na_blocks: int,
     rotate_na_v: bool = True,
+    n_na_v_heads: int = -1,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     return (
         torch.empty_like(x_bhtd, memory_format=torch.contiguous_format),
@@ -1867,12 +1994,13 @@ def _(
 
 
 def _graded_out_setup(ctx: Any, inputs: Tuple[Any, ...], output: Any) -> None:
-    x_bhtd, g_l_na, clock_f32, inv_freq_f32, n_vault, n_abelian, n_na_blocks, rotate_na_v = inputs
+    x_bhtd, g_l_na, clock_f32, inv_freq_f32, n_vault, n_abelian, n_na_blocks, rotate_na_v, n_na_v_heads = inputs
     ctx.save_for_backward(x_bhtd, g_l_na, clock_f32, inv_freq_f32)
     ctx.n_vault = n_vault
     ctx.n_abelian = n_abelian
     ctx.n_na_blocks = n_na_blocks
     ctx.rotate_na_v = rotate_na_v
+    ctx.n_na_v_heads = n_na_v_heads
 
 
 def _graded_out_bwd(ctx: Any, dy_btd: torch.Tensor):
@@ -1887,8 +2015,9 @@ def _graded_out_bwd(ctx: Any, dy_btd: torch.Tensor):
         ctx.n_abelian,
         ctx.n_na_blocks,
         ctx.rotate_na_v,
+        ctx.n_na_v_heads,
     )
-    return dx, dgl, dc, None, None, None, None, None
+    return dx, dgl, dc, None, None, None, None, None, None
 
 
 _graded_out_64_fwd_op.register_autograd(_graded_out_bwd, setup_context=_graded_out_setup)
@@ -1915,12 +2044,12 @@ class GradedGaugeAttention124M(nn.Module):
         split_bf16: bool = True,
         vault_lambda: float = 0.0,
         cap_slow_na_lam: bool = False,
-        role3_mode: str = "so3",  # "so3" | "so3_qk_only" | "geope_additive" | "abelian_twin" | "conformal_abelian"
+        role3_mode: str = "so3",  # "so3" | "so3_qk_only" | "so3_4role_hybrid" | "geope_additive" | "abelian_twin" | "conformal_abelian"
     ) -> None:
         super().__init__()
         assert d_model % n_heads == 0 and (d_model // n_heads) == 64
         assert clock_mode in ("ema", "linear")
-        assert role3_mode in ("so3", "so3_qk_only", "geope_additive", "abelian_twin", "conformal_abelian")
+        assert role3_mode in ("so3", "so3_qk_only", "so3_4role_hybrid", "geope_additive", "abelian_twin", "conformal_abelian")
         assert 0 <= n_vault and 0 <= n_abelian and (n_vault + n_abelian) < n_heads
         assert 1 <= n_na_blocks <= 15
         assert vault_lambda >= 0.0
@@ -1954,7 +2083,8 @@ class GradedGaugeAttention124M(nn.Module):
         #   - "abelian_twin":      n_graded x (2 * n_na_blocks) (linear SO(2) angles, std = 0.24*sqrt(2)/sqrt(d))
         #   - "conformal_abelian": n_graded x (2 * n_na_blocks) (1D conformal Cayley 4*atan(w/2),
         #                          std = 0.12*sqrt(2)/sqrt(d) -> dphi ~ 2*w matches SO(3) transverse init & Jacobian)
-        if role3_mode in ("so3", "so3_qk_only", "geope_additive"):
+        #   - "so3_4role_hybrid":  n_graded x n_na_blocks x 3 (head 0 [slow, eps=0] = full QKV+Out; heads >=1 [fast] = Q/K-only)
+        if role3_mode in ("so3", "so3_qk_only", "so3_4role_hybrid", "geope_additive"):
             self.axis_proj = nn.Linear(d_model, self.n_graded * self.n_na_blocks * 3, bias=False)
             nn.init.normal_(self.axis_proj.weight, mean=0.0, std=0.12 / math.sqrt(d_model))
         elif role3_mode == "conformal_abelian":
@@ -2366,14 +2496,15 @@ class GradedGaugeAttention124M(nn.Module):
         eff_split = bool(self.split_bf16 and qkv.dtype == torch.bfloat16)
         vault_dekker = self.vault_lambda > 0.0
 
-        if self.role3_mode in ("so3", "so3_qk_only", "geope_additive"):
+        if self.role3_mode in ("so3", "so3_qk_only", "so3_4role_hybrid", "geope_additive"):
             omega_na = self._compute_omega_na(x, g_na_spin)  # (B, H_graded, N_NA_BLOCKS, T, 3)
-            if self.role3_mode in ("so3", "so3_qk_only"):
+            if self.role3_mode in ("so3", "so3_qk_only", "so3_4role_hybrid"):
                 g_l_na = fast_cayley_quat_scan(omega_na)     # (B, H_graded, N_NA_BLOCKS, T, 4)
             else:
                 # Commutative GeoPE Lie-algebra accumulation: G_t = exp(sum_{s<=t} log(Cay_H(omega_s / 2)))
                 g_l_na = quat_exp(torch.cumsum(log_quat_cayley(omega_na), dim=3))
             rot_na_v = self.role3_mode != "so3_qk_only"
+            n_na_v_heads = 1 if self.role3_mode == "so3_4role_hybrid" else -1
             q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
                 qkv,
                 g_l_na,
@@ -2386,6 +2517,7 @@ class GradedGaugeAttention124M(nn.Module):
                 eff_split,
                 vault_dekker,
                 rot_na_v,
+                n_na_v_heads,
             )
             if self.vault_mscale:
                 q_64 = self._apply_vault_mscale(q_64, start_pos=0)
@@ -2399,6 +2531,7 @@ class GradedGaugeAttention124M(nn.Module):
                 self.n_abelian,
                 self.n_na_blocks,
                 rot_na_v,
+                n_na_v_heads,
             )
             diag: Optional[Dict[str, torch.Tensor]] = None
             if return_diagnostics:
@@ -2480,9 +2613,9 @@ class GradedGaugeAttention124M(nn.Module):
         eff_split = bool(self.split_bf16 and qkv.dtype == torch.bfloat16)
         vault_dekker = self.vault_lambda > 0.0
 
-        if self.role3_mode in ("so3", "so3_qk_only", "geope_additive"):
+        if self.role3_mode in ("so3", "so3_qk_only", "so3_4role_hybrid", "geope_additive"):
             omega_na = self._compute_omega_na(x, g_na_spin)  # (B, H_graded, N_NA_BLOCKS, T, 3)
-            if self.role3_mode in ("so3", "so3_qk_only"):
+            if self.role3_mode in ("so3", "so3_qk_only", "so3_4role_hybrid"):
                 if start_pos == 0:
                     g_l_na = fast_cayley_quat_scan(omega_na)
                 elif T == 1:
@@ -2500,6 +2633,7 @@ class GradedGaugeAttention124M(nn.Module):
                 g_l_na = quat_exp(omega_cum)
 
             rot_na_v = self.role3_mode != "so3_qk_only"
+            n_na_v_heads = 1 if self.role3_mode == "so3_4role_hybrid" else -1
             q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
                 qkv,
                 g_l_na,
@@ -2512,6 +2646,7 @@ class GradedGaugeAttention124M(nn.Module):
                 eff_split,
                 vault_dekker,
                 rot_na_v,
+                n_na_v_heads,
             )
         else:
             dphi_twin = self._compute_dphi_twin(x, g_na_spin)  # (B, H_graded, T, 2 * N_NA_BLOCKS)
@@ -2545,7 +2680,7 @@ class GradedGaugeAttention124M(nn.Module):
                 is_causal=False,
             )
 
-        if self.role3_mode in ("so3", "so3_qk_only", "geope_additive"):
+        if self.role3_mode in ("so3", "so3_qk_only", "so3_4role_hybrid", "geope_additive"):
             out_btd = _graded_out_64_fwd_op(
                 attn_out,
                 g_l_na,
@@ -2555,6 +2690,7 @@ class GradedGaugeAttention124M(nn.Module):
                 self.n_abelian,
                 self.n_na_blocks,
                 self.role3_mode != "so3_qk_only",
+                1 if self.role3_mode == "so3_4role_hybrid" else -1,
             )
         else:
             out_btd = self._abelian_twin_out_64(attn_out, phi_twin, clock_step)
@@ -2571,6 +2707,7 @@ VALID_124M_GRADED_ARMS = (
     "split_graded_so2_so3_dekker_60_4",
     "split_pure_so3_dekker_60_4",
     "split_pure_so3_qk_only_dekker_60_4",
+    "split_4role_so3_hybrid_dekker_60_4",
     "split_geope_additive_dekker_60_4",
     "split_abelian_twin_dekker_60_4",
     "split_conformal_abelian_dekker_60_4",
@@ -2586,6 +2723,7 @@ def _resolve_graded_clock_mode(arm: str, layer_idx: int) -> str:
         "split_graded_so2_so3_dekker_60_4",
         "split_pure_so3_dekker_60_4",
         "split_pure_so3_qk_only_dekker_60_4",
+        "split_4role_so3_hybrid_dekker_60_4",
         "split_geope_additive_dekker_60_4",
         "split_abelian_twin_dekker_60_4",
         "split_conformal_abelian_dekker_60_4",
@@ -2690,6 +2828,15 @@ def default_cfg_for_graded_arm(arm: str) -> GradedGauge124MConfig:
             cap_slow_na_lam=True,
             role3_mode="so3_qk_only",
         )
+    if arm == "split_4role_so3_hybrid_dekker_60_4":
+        return GradedGauge124MConfig(
+            n_vault=2,
+            n_abelian=8,
+            n_na_blocks=15,
+            vault_lambda=5e-4,
+            cap_slow_na_lam=True,
+            role3_mode="so3_4role_hybrid",
+        )
     if arm == "split_geope_additive_dekker_60_4":
         return GradedGauge124MConfig(
             n_vault=2,
@@ -2723,6 +2870,8 @@ def default_cfg_for_graded_arm(arm: str) -> GradedGauge124MConfig:
 def _resolve_role3_mode(cfg: GradedGauge124MConfig, arm: str) -> str:
     if arm == "split_pure_so3_qk_only_dekker_60_4":
         return "so3_qk_only"
+    if arm == "split_4role_so3_hybrid_dekker_60_4":
+        return "so3_4role_hybrid"
     if arm == "split_geope_additive_dekker_60_4":
         return "geope_additive"
     if arm == "split_abelian_twin_dekker_60_4":
@@ -2765,6 +2914,7 @@ def compute_graded_124m_matched_dff(cfg: GradedGauge124MConfig, arm: str) -> int
     if arm in (
         "split_pure_so3_dekker_60_4",
         "split_pure_so3_qk_only_dekker_60_4",
+        "split_4role_so3_hybrid_dekker_60_4",
         "split_geope_additive_dekker_60_4",
         "split_abelian_twin_dekker_60_4",
         "split_conformal_abelian_dekker_60_4",
