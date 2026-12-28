@@ -1,0 +1,163 @@
+\begin{thebibliography}{10}
+
+\bibitem{ainslie2023gqa}
+Joshua Ainslie, James Lee-Thorp, Michiel de~Jong, Yury Zemlyanskiy, Federico
+  Lebr{\'o}n, and Sumit Sanghai.
+\newblock {GQA}: Training generalized multi-query transformer models from
+  multi-head checkpoints.
+\newblock In {\em Proceedings of the 2023 Conference on Empirical Methods in
+  Natural Language Processing (EMNLP)}, 2023.
+
+\bibitem{arora2023zoology}
+Simran Arora, Sabri Eyuboglu, Aman Timalsina, Isys Johnson, Michael Poli, James
+  Zou, Atri Rudra, and Christopher R{\'e}.
+\newblock Zoology: Measuring and improving recall in efficient language models.
+\newblock In {\em International Conference on Learning Representations (ICLR)},
+  2024.
+
+\bibitem{barrington1989bounded}
+David~A. Barrington.
+\newblock Bounded-width polynomial-size branching programs recognize exactly
+  those languages in $\mathrm{NC}^1$.
+\newblock {\em Journal of Computer and System Sciences}, 38(1):150--164, 1989.
+
+\bibitem{blelloch1990prefix}
+Guy~E. Blelloch.
+\newblock Prefix sums and their applications.
+\newblock Technical Report CMU-CS-90-190, School of Computer Science, Carnegie
+  Mellon University, 1990.
+
+\bibitem{dao2024mamba2}
+Tri Dao and Albert Gu.
+\newblock Transformers are {SSM}s: Generalized models and efficient algorithms
+  through structured state space duality.
+\newblock In {\em International Conference on Machine Learning (ICML)}, 2024.
+
+\bibitem{dekker1971floating}
+Theodorus~Jozef Dekker.
+\newblock A floating-point technique for extending the available precision.
+\newblock {\em Numerische Mathematik}, 18(3):224--242, 1971.
+
+\bibitem{golovneva2024cope}
+Olga Golovneva, Tianlu Wang, Jason Weston, and Sainbayar Sukhbaatar.
+\newblock Contextual position encoding: Learning to count what's important.
+\newblock In {\em Advances in Neural Information Processing Systems (NeurIPS)},
+  2024.
+
+\bibitem{grazzi2025unlocking}
+Riccardo Grazzi, Julien Siems, J{\"o}rg K.~H. Franke, Arber Zela, Frank Hutter,
+  and Massimiliano Pontil.
+\newblock Unlocking state-tracking in linear {RNN}s through negative
+  eigenvalues.
+\newblock In {\em International Conference on Learning Representations (ICLR)},
+  2025.
+
+\bibitem{kazemnejad2023nope}
+Amirhossein Kazemnejad, Inkit Padhi, Karthikeyan Natesan~Ramamurthy, Payel Das,
+  and Siva Reddy.
+\newblock The impact of positional encoding on length generalization in
+  transformers.
+\newblock In {\em Advances in Neural Information Processing Systems (NeurIPS)},
+  2023.
+
+\bibitem{libner2026so3rope}
+Christian Libner, Chase van~de Geijn, Alexander~S. Ecker, and Maurice Weiler.
+\newblock {SO(3)-RoPE} for spherical transformers.
+\newblock In {\em NeurIPS Workshop: Representations for the Physical Sciences},
+  2026.
+\newblock arXiv:2610.06229.
+
+\bibitem{lin2025fox}
+Zhixuan Lin, Evgenii Nikishin, Xu~Owen He, and Aaron Courville.
+\newblock Forgetting transformer: Softmax attention with a forget gate.
+\newblock In {\em International Conference on Learning Representations (ICLR)},
+  2025.
+
+\bibitem{liu2023shortcuts}
+Bingbin Liu, Jordan~T. Ash, Surbhi Goel, Akshay Krishnamurthy, and Cyril Zhang.
+\newblock Transformers learn shortcuts to automata.
+\newblock In {\em International Conference on Learning Representations (ICLR)},
+  2023.
+
+\bibitem{merrill2024illusion}
+William Merrill, Jackson Petty, and Ashish Sabharwal.
+\newblock The illusion of state in state-space models.
+\newblock In {\em International Conference on Machine Learning (ICML)}, 2024.
+
+\bibitem{ostmeier2024liere}
+Sophie Ostmeier, Brian Axelrod, Maya Varma, Michael~E. Moseley, Akshay~S.
+  Chaudhari, and Curtis Langlotz.
+\newblock {LieRE}: Lie rotational positional encodings.
+\newblock In {\em International Conference on Machine Learning (ICML)}, 2025.
+\newblock arXiv:2406.10322.
+
+\bibitem{penedo2024fineweb}
+Guilherme Penedo, Hynek Kydl{\'i}{\v{c}}ek, Loubna Ben~Allal, Anton Lozhkov,
+  Margaret Mitchell, Colin Raffel, Leandro von Werra, and Thomas Wolf.
+\newblock The {FineWeb} datasets: Decanting the web for the finest text data at
+  scale.
+\newblock In {\em Advances in Neural Information Processing Systems (NeurIPS)
+  Datasets and Benchmarks Track}, 2024.
+
+\bibitem{peng2023yarn}
+Bowen Peng, Jeffrey Quesnelle, Honglu Fan, and Enrico Shippole.
+\newblock {YaRN}: Efficient context window extension of large language models.
+\newblock In {\em International Conference on Learning Representations (ICLR)},
+  2024.
+
+\bibitem{shah2024flashattention3}
+Jay Shah, Ganesh Bikshandi, Ying Zhang, Vijay Thakkar, Pradeep Ramani, and Tri
+  Dao.
+\newblock {FlashAttention-3}: Fast and accurate attention with asynchrony and
+  low-precision.
+\newblock In {\em Advances in Neural Information Processing Systems (NeurIPS)},
+  2024.
+
+\bibitem{siems2025deltaproduct}
+Julien Siems, Timur Carstensen, Arber Zela, Frank Hutter, Massimiliano Pontil,
+  and Riccardo Grazzi.
+\newblock {DeltaProduct}: Improving state-tracking in linear {RNN}s via
+  householder products.
+\newblock In {\em Advances in Neural Information Processing Systems (NeurIPS)},
+  2025.
+
+\bibitem{su2024roformer}
+Jianlin Su, Murtadha Ahmed, Yu~Lu, Shengfeng Pan, Bo~Wen, and Yunfeng Liu.
+\newblock {RoFormer}: Enhanced transformer with rotary position embedding.
+\newblock {\em Neurocomputing}, 568:127063, 2024.
+
+\bibitem{wei2026helicalmrope}
+Peter Wei.
+\newblock {Helical M-RoPE}: Proper-time transport and physical {KV} eviction
+  for causal video world models.
+\newblock \url{https://github.com/metanoetes/helical-mrope}, 2026.
+\newblock Release v1.0.
+
+\bibitem{wei2026helical}
+Peter Wei.
+\newblock Helical state-gated rotary position embeddings: Event-driven phase
+  transport inside unmodified {FlashAttention}.
+\newblock \url{https://github.com/metanoetes/state-gated-rope}, 2026.
+\newblock Release v0.6.0.
+
+\bibitem{yang2025gateddeltanet}
+Songlin Yang, Jan Kautz, and Ali Hatamizadeh.
+\newblock Gated delta networks: Improving {Mamba2} with delta rule.
+\newblock In {\em International Conference on Learning Representations (ICLR)},
+  2025.
+
+\bibitem{yao2025geope}
+Yupu Yao and Bowen Yang.
+\newblock {GeoPE}: A unified geometric positional embedding for structured
+  tensors.
+\newblock {\em arXiv preprint arXiv:2512.04963}, 2025.
+
+\bibitem{zhou2026quatrope}
+Shengli Zhou, Minghang Zheng, Feng Zheng, and Yang Liu.
+\newblock Scalable object relation encoding for better 3d spatial reasoning in
+  large language models.
+\newblock In {\em Proceedings of the IEEE/CVF Conference on Computer Vision and
+  Pattern Recognition (CVPR)}, 2026.
+\newblock arXiv:2603.24721.
+
+\end{thebibliography}
