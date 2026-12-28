@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gauge-rope"
-version = "1.1.0"
+version = "1.2.0"
 description = "Non-Abelian Graded-Fiber Gauge Attention (SO(3)⊕1) inside unmodified FlashAttention / standard SDPA"
 readme = "README.md"
 license = { file = "LICENSE" }

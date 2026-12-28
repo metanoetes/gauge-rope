@@ -170,8 +170,8 @@ def make_fig1() -> None:
         "Hardware Co-Design at $d_{\\mathrm{head}}{=}128$:\n"
         "• Micro-tiled Triton (TILE_NB=8, 31 L2 chains/layer)\n"
         "• Hybrid KV: 124 FP8+4 BF16 K, 128 FP8 V (+1.56%)\n"
-        "• 92.5% of GQA RoPE @ 16k; 0.9997 cos @ 64k",
-        "#F8FAFC", ec="#475569", tc="#0F172A", fs=7.1, ha="left"
+        "• 92.5% train @ 16k; 88–96% fused dec; 0.9997 @ 64k",
+        "#F8FAFC", ec="#475569", tc="#0F172A", fs=7.0, ha="left"
     )
 
     save_fig(fig, "fig1_architecture")
@@ -195,17 +195,19 @@ def make_fig2() -> None:
     d_pur = load_json("stage1c_a5_mqar_hybrids_and_purity_3seed.json")["summary"]
     d_cope_a5 = load_json("v11_stage1_larmor_cope_a5_3seed.json")["summary"]
     d_cope_mq = load_json("v11_stage1_larmor_cope_mqar_3seed.json")["summary"]
+    d_geom_a5 = load_json("v12_stage1_geom_a5_3seed.json")["summary"]
+    d_geom_mq = load_json("v12_stage1_geom_mqar_3seed.json")["summary"]
 
     def ms(d_entry):
         vals = np.array(d_entry["per_seed"], dtype=float)
         return float(vals.mean()), float(vals.std(ddof=1))
 
     fig, (ax1, ax2) = plt.subplots(
-        1, 2, figsize=(10.5, 3.90), gridspec_kw={"width_ratios": [1.62, 1.0]}
+        1, 2, figsize=(10.6, 4.00), gridspec_kw={"width_ratios": [1.66, 1.0]}
     )
     fig.subplots_adjust(wspace=0.25)
 
-    # Panel A: Dual Capability Wedge + CoPE + ADE Reflection Boundary
+    # Panel A: Dual Capability Wedge + CoPE + Geometric RoPE (GeoPE-Add, SO(3) QK-only) + ADE Boundary
     tasks = [
         "Pure MQAR\n$K{=}60$",
         "$A_5$ Comp.\n$L{=}192$",
@@ -237,15 +239,26 @@ def make_fig2() -> None:
                 None,
             ],
         ),
-        "GDN (Conv4)": (
-            C_ROPE,
+        "GeoPE-Add. (QKV)": (
+            "#E11D48",
             [
-                ms(d_cap["a5_mqar_joint"]["gated_deltanet"]["ood_K60_L0_mqar"]),
-                ms(d_gdn_a5["a5_compose"]["gated_deltanet"]["ood_L192"]),
-                ms(d_cap["a5_mqar_joint"]["gated_deltanet"]["ood_K16_L96"]),
-                ms(d_cap["a5_mqar_joint"]["gated_deltanet"]["ood_K60_L96"]),
-                ms(d_gdn_s4["s4_swap_mqar"]["gated_deltanet"]["ood_K16_L96"]),
-                ms(d_gdn_s5["s5_swap"]["gated_deltanet"]["ood_L96"]),
+                ms(d_geom_mq["a5_mqar_joint"]["geope_additive_qkv"]["ood_K60_L0_mqar"]),
+                ms(d_geom_a5["a5_compose"]["geope_additive_qkv"]["ood_L192"]),
+                ms(d_geom_mq["a5_mqar_joint"]["geope_additive_qkv"]["ood_K16_L96"]),
+                ms(d_geom_mq["a5_mqar_joint"]["geope_additive_qkv"]["ood_K60_L96"]),
+                None,
+                None,
+            ],
+        ),
+        "$SO(3)$ QK-only": (
+            "#EA580C",
+            [
+                ms(d_geom_mq["a5_mqar_joint"]["graded_so3_qk_only"]["ood_K60_L0_mqar"]),
+                ms(d_geom_a5["a5_compose"]["graded_so3_qk_only"]["ood_L192"]),
+                ms(d_geom_mq["a5_mqar_joint"]["graded_so3_qk_only"]["ood_K16_L96"]),
+                ms(d_geom_mq["a5_mqar_joint"]["graded_so3_qk_only"]["ood_K60_L96"]),
+                None,
+                None,
             ],
         ),
         "GDN+NoPE (1:1)": (
@@ -273,17 +286,17 @@ def make_fig2() -> None:
     }
 
     x = np.arange(len(tasks))
-    bw = 0.16
-    offsets = [-2.0 * bw, -1.0 * bw, 0.0, 1.0 * bw, 2.0 * bw]
+    bw = 0.135
+    offsets = [-2.5 * bw, -1.5 * bw, -0.5 * bw, 0.5 * bw, 1.5 * bw, 2.5 * bw]
     for (label, (col, vals)), off in zip(series.items(), offsets):
-        if label == "CoPE (NeurIPS '24)":
+        if any(v is None for v in vals):
             valid_idx = [i for i, v in enumerate(vals) if v is not None]
             means = [vals[i][0] for i in valid_idx]
             sds = [vals[i][1] for i in valid_idx]
             yerr_c = [np.minimum(sds, means), np.minimum(sds, 1.0 - np.array(means))]
             ax1.bar(
-                x[valid_idx] + off, means, width=bw, color=col, edgecolor="#1E293B", linewidth=0.5,
-                yerr=yerr_c, capsize=1.8, error_kw={"lw": 0.75}, label=label,
+                x[valid_idx] + off, means, width=bw, color=col, edgecolor="#1E293B", linewidth=0.45,
+                yerr=yerr_c, capsize=1.5, error_kw={"lw": 0.70}, label=label,
             )
         elif label == "GDN+NoPE (1:1)":
             means = [v[0] for v in vals]
@@ -291,32 +304,32 @@ def make_fig2() -> None:
             yerr5 = [np.minimum(sds[:5], means[:5]), np.minimum(sds[:5], 1.0 - np.array(means[:5]))]
             yerr_s5 = [[min(sds[5], means[5])], [min(sds[5], 1.0 - means[5])]]
             ax1.bar(
-                x[:5] + off, means[:5], width=bw, color=col, edgecolor="#1E293B", linewidth=0.5,
-                yerr=yerr5, capsize=1.8, error_kw={"lw": 0.75}, label=label,
+                x[:5] + off, means[:5], width=bw, color=col, edgecolor="#1E293B", linewidth=0.45,
+                yerr=yerr5, capsize=1.5, error_kw={"lw": 0.70}, label=label,
             )
             ax1.bar(
-                x[5] + off, [means[5]], width=bw, color=C_GDN_LT, edgecolor="#1E293B", linewidth=0.5,
-                hatch="///", yerr=yerr_s5, capsize=1.8, error_kw={"lw": 0.75}, label="GDN+RoPE (2:2, $S_5$)",
+                x[5] + off, [means[5]], width=bw, color=C_GDN_LT, edgecolor="#1E293B", linewidth=0.45,
+                hatch="///", yerr=yerr_s5, capsize=1.5, error_kw={"lw": 0.70}, label="GDN+RoPE (2:2, $S_5$)",
             )
         else:
             means = [v[0] for v in vals]
             sds = [v[1] for v in vals]
             yerr_all = [np.minimum(sds, means), np.minimum(sds, 1.0 - np.array(means))]
             ax1.bar(
-                x + off, means, width=bw, color=col, edgecolor="#1E293B", linewidth=0.5,
-                yerr=yerr_all, capsize=1.8, error_kw={"lw": 0.75}, label=label,
+                x + off, means, width=bw, color=col, edgecolor="#1E293B", linewidth=0.45,
+                yerr=yerr_all, capsize=1.5, error_kw={"lw": 0.70}, label=label,
             )
 
     ax1.plot([4.5, 4.5], [0.0, 1.15], color="#475569", ls=":", lw=1.1)
-    ax1.text(2.0, 1.10, "Rotational Groups $\\subset SO(3)$ + MQAR ($L{=}96$ joint)", ha="center", fontsize=7.5, color=C_SO3, fontweight="bold")
-    ax1.text(5.0, 1.10, "$S_5 \\not\\subset SO(3)$", ha="center", fontsize=7.5, color=C_GDN, fontweight="bold")
+    ax1.text(1.92, 1.07, "Rotational Groups $\\subset SO(3)$ + MQAR\n(LieRE / static $SO(3)$-RoPE $\\leq 0.018$ on $A_5$)", ha="center", va="bottom", fontsize=6.4, color=C_SO3, fontweight="bold", linespacing=1.15)
+    ax1.text(5.05, 1.09, "$S_5 \\not\\subset SO(3)$", ha="center", fontsize=7.0, color=C_GDN, fontweight="bold")
     ax1.set_xticks(x)
-    ax1.set_xticklabels(tasks, fontsize=7.6)
-    ax1.set_ylim(0, 1.40)
+    ax1.set_xticklabels(tasks, fontsize=7.5)
+    ax1.set_ylim(0, 1.50)
     ax1.set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
     ax1.set_ylabel("OOD Accuracy (3–5 Seeds ± SD)")
-    ax1.set_title("(A) Non-Strawman Hybrid + CoPE Wedge & ADE Boundary", pad=6)
-    ax1.legend(loc="upper center", bbox_to_anchor=(0.50, 0.99), ncol=3, frameon=True, framealpha=0.95, fontsize=6.5, columnspacing=0.8)
+    ax1.set_title("(A) Hybrid, CoPE, & Geometric-RoPE Wedge + ADE Boundary", pad=6)
+    ax1.legend(loc="upper center", bbox_to_anchor=(0.50, 0.995), ncol=4, frameon=True, framealpha=0.95, fontsize=6.0, columnspacing=0.65, handlelength=1.2)
 
     # Panel B: Head-Purity Ablation (a5_mqar_joint, 6,000 steps)
     p_metrics = ["MQAR\n$K{=}60$", "Joint $K16$\n$L{=}96$", "Joint $K60$\n$L{=}96$", "Joint $K16$\n$L{=}144$"]
@@ -360,24 +373,26 @@ def make_fig2() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Figure 3: Stage 2 124M 4-Arm Pretraining, 16k Extrapolation, & Causal I2b + Recovery Decomposition
+# Figure 3: Stage 2 124M 5-Arm Pretraining, 16k Extrapolation, & Causal I2b + Recovery Decomposition
 # ---------------------------------------------------------------------------
 def make_fig3() -> None:
     so3 = [load_json(f"split_pure_so3_dekker_60_4_124m_py15_s{s}.json") for s in (0, 1, 2)]
+    geo = [load_json(f"split_geope_additive_dekker_60_4_124m_py15_s{s}.json") for s in (0, 1, 2)]
     twin = [load_json(f"split_abelian_twin_dekker_60_4_124m_py15_s{s}.json") for s in (0, 1, 2)]
     conf = [load_json(f"split_conformal_abelian_dekker_60_4_124m_py15_s{s}.json") for s in (0, 1, 2)]
     rope = [load_json(f"standard_rope_124m_124m_py15_s{s}.json") for s in (0, 1, 2)]
     rec = load_json("v11_recovery_3seed.json")
 
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(10.6, 3.65), gridspec_kw={"width_ratios": [1.14, 1.08, 1.18]})
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(10.7, 3.70), gridspec_kw={"width_ratios": [1.20, 1.06, 1.16]})
     fig.subplots_adjust(wspace=0.33)
 
-    # Panel A: 124M 4-Arm Pretraining (3-Seed FW 5M & Py >=12-ind, isolating cayley2 vs. SO(3))
+    # Panel A: 124M 5-Arm Pretraining (3-Seed FW 5M & Py >=12-ind, full 3-step decomposition!)
     metrics_a = [
         (
             "FW 5M NLL",
             [r["fineweb_full_5M"]["nll_nats"] for r in so3],
             [r["fineweb_full_5M"]["nll_nats"] for r in rope],
+            [r["fineweb_full_5M"]["nll_nats"] for r in geo],
             [r["fineweb_full_5M"]["nll_nats"] for r in twin],
             [r["fineweb_full_5M"]["nll_nats"] for r in conf],
         ),
@@ -385,43 +400,45 @@ def make_fig3() -> None:
             "Py $\\geq$12-ind",
             [r["python_code"]["code_first_tok_indent12_nll"] for r in so3],
             [r["python_code"]["code_first_tok_indent12_nll"] for r in rope],
+            [r["python_code"]["code_first_tok_indent12_nll"] for r in geo],
             [r["python_code"]["code_first_tok_indent12_nll"] for r in twin],
             [r["python_code"]["code_first_tok_indent12_nll"] for r in conf],
         ),
     ]
     xa = np.arange(2)
-    bw = 0.185
-    for mi, (mlbl, v_so3, v_rp, v_tw, v_cf) in enumerate(metrics_a):
+    bw = 0.155
+    for mi, (mlbl, v_so3, v_rp, v_geo, v_tw, v_cf) in enumerate(metrics_a):
         ref = np.mean(v_rp)
         for ai, (vals, col, lbl) in enumerate([
             (v_so3, C_SO3, "Gauge-RoPE $SO(3)$"),
             (v_rp, C_ROPE, "Standard RoPE"),
+            (v_geo, "#E11D48", "GeoPE-Additive ($15\\,v_0$)"),
             (v_tw, C_TWIN, "Exact-Twin (lin.)"),
             (v_cf, C_GDN, "Conformal-Abelian"),
         ]):
             deltas = np.array(vals) - ref
-            xp = mi + (ai - 1.5) * bw
+            xp = mi + (ai - 2.0) * bw
             ax1.bar(
-                xp, deltas.mean(), width=bw, color=col, alpha=0.86, edgecolor="#1E293B", lw=0.55,
+                xp, deltas.mean(), width=bw, color=col, alpha=0.86, edgecolor="#1E293B", lw=0.50,
                 label=lbl if mi == 0 else None,
             )
             ax1.scatter(
-                np.full(3, xp) + np.array([-0.032, 0.0, 0.032]), deltas,
-                color="#0F172A", s=14, zorder=5,
+                np.full(3, xp) + np.array([-0.026, 0.0, 0.026]), deltas,
+                color="#0F172A", s=11, zorder=5,
             )
     ax1.axhline(0.0, color="#334155", lw=0.9)
     fw_s1_delta = twin[1]["fineweb_full_5M"]["nll_nats"] - np.mean([r["fineweb_full_5M"]["nll_nats"] for r in rope])
-    ax1.annotate("Twin s1\naliasing", xy=(0 + 0.5 * bw, fw_s1_delta),
-                 xytext=(0.56, 0.132), fontsize=6.6, color=C_TWIN, fontweight="bold", ha="center",
+    ax1.annotate("Twin s1\naliasing", xy=(0 + 1.0 * bw + 0.015, fw_s1_delta),
+                 xytext=(0.54, 0.125), fontsize=6.3, color=C_TWIN, fontweight="bold", ha="center",
                  arrowprops=dict(arrowstyle="->", color=C_TWIN, lw=0.85))
     rp_fw_m = float(np.mean([r["fineweb_full_5M"]["nll_nats"] for r in rope]))
     rp_py_m = float(np.mean([r["python_code"]["code_first_tok_indent12_nll"] for r in rope]))
     ax1.set_xticks(xa)
-    ax1.set_xticklabels([f"FW 5M NLL\n(RoPE: {rp_fw_m:.3f})", f"Py $\\geq$12-ind\n(RoPE: {rp_py_m:.3f})"], fontsize=7.8)
+    ax1.set_xticklabels([f"FW 5M NLL\n(RoPE: {rp_fw_m:.3f})", f"Py $\\geq$12-ind\n(RoPE: {rp_py_m:.3f})"], fontsize=7.6)
     ax1.set_ylabel("$\\Delta$ NLL vs. RoPE Mean ($\\downarrow$ better)")
-    ax1.set_ylim(-0.125, 0.245)
-    ax1.set_title("(A) 124M 4-Arm Pretraining", pad=6)
-    ax1.legend(loc="upper left", fontsize=6.3, frameon=True, framealpha=0.95, handlelength=1.4)
+    ax1.set_ylim(-0.125, 0.275)
+    ax1.set_title("(A) 124M 5-Arm Pretraining", pad=6)
+    ax1.legend(loc="upper left", fontsize=5.6, frameon=True, framealpha=0.95, handlelength=1.15)
 
     # Panel B: Zero-Shot 16k Single-Doc Q1..Q4
     qs = np.array([1, 2, 3, 4])
@@ -430,6 +447,7 @@ def make_fig3() -> None:
         return arr.mean(axis=0), arr.std(axis=0, ddof=1)
 
     so3_vm_m, so3_vm_s = q_stats([r["doc16k_n64_vault_mscale"]["quarter_means_nats"] for r in so3])
+    geo_vm_m, geo_vm_s = q_stats([r["doc16k_n64_vault_mscale"]["quarter_means_nats"] for r in geo])
     cf_vm_m, cf_vm_s = q_stats([r["doc16k_n64_vault_mscale"]["quarter_means_nats"] for r in conf])
     yarn_m, yarn_s = q_stats([r["rope_yarn_16k"]["yarn"]["doc16k_n64"]["quarter_means_nats"] for r in rope])
     dyarn_m, dyarn_s = q_stats([r["rope_yarn_16k"]["true_dynamic_yarn"]["doc16k_n64"]["quarter_means_nats"] for r in rope])
@@ -437,20 +455,21 @@ def make_fig3() -> None:
 
     for m, s, col, mk, ls, lbl in [
         (so3_vm_m, so3_vm_s, C_SO3, "o", "-", "Gauge-RoPE (+vm)"),
+        (geo_vm_m, geo_vm_s, "#E11D48", "d", "-", "GeoPE-Additive (+vm)"),
         (cf_vm_m, cf_vm_s, C_GDN, "s", "--", "Conformal-Abelian (+vm)"),
         (yarn_m, yarn_s, C_YARN, "^", "-.", "RoPE + Static YaRN (oracle)"),
         (dyarn_m, dyarn_s, C_DYARN, "v", ":", "RoPE + Dyn. YaRN (causal)"),
         (rp_m, rp_s, C_ROPE, "x", ":", "RoPE (raw)"),
     ]:
-        ax2.plot(qs, m, color=col, marker=mk, ms=4.3, ls=ls, lw=1.6, label=lbl)
-        ax2.fill_between(qs, m - s, m + s, color=col, alpha=0.14)
+        ax2.plot(qs, m, color=col, marker=mk, ms=4.1, ls=ls, lw=1.5, label=lbl)
+        ax2.fill_between(qs, m - s, m + s, color=col, alpha=0.12)
 
     ax2.set_xticks(qs)
     ax2.set_xticklabels(["Q1\n(0–4k)", "Q2\n(4–8k)", "Q3\n(8–12k)", "Q4\n(12–16k)"], fontsize=7.6)
     ax2.set_ylabel("Single-Doc NLL ($\\downarrow$ better)")
     ax2.set_ylim(3.30, 7.65)
     ax2.set_title("(B) Zero-Shot 16k Extrapolation", pad=6)
-    ax2.legend(loc="upper left", fontsize=6.4, frameon=True, framealpha=0.95)
+    ax2.legend(loc="upper left", fontsize=6.0, frameon=True, framealpha=0.95)
 
     # Panel C: Zero-Retrain I2b (Random & SVD u1) vs Paired +1,000-Step Recovery (R1 - R0) [log scale]
     def _rec_triple(key_r, key_u, key_d):
@@ -552,7 +571,7 @@ def make_fig4() -> None:
     ax1.set_xlabel("Episode Length $L$ (Updates)")
     ax1.set_ylabel("Unrestricted 50k Top-1 Acc")
     ax1.set_ylim(-0.02, 1.08)
-    ax1.set_title("(A) v1.5 Prose OOD & I2b KO", pad=6)
+    ax1.set_title("(A) v1.5 (Explor.) Prose OOD & I2b", pad=6)
     # Place legend cleanly in the empty central white corridor!
     ax1.legend(loc="center left", bbox_to_anchor=(0.11, 0.36), fontsize=5.9, frameon=True, framealpha=0.95)
 
@@ -618,6 +637,7 @@ def make_fig4() -> None:
 # ---------------------------------------------------------------------------
 def make_fig5() -> None:
     s4 = load_json("stage4_gqa_1p25b_h100_bench.json")
+    s4_dec = load_json("stage4_v12_fused_decode_h100_bench.json")["decode_benchmarks"]
     m164_r = s4["models_1p25b_gqa_16_4"]["standard_gqa_rope"]
     m164_g = s4["models_1p25b_gqa_16_4"]["graded_gqa_so3_124_4"]
     m168_r = s4["models_1p25b_gqa_16_8"]["standard_gqa_rope"]
@@ -625,10 +645,10 @@ def make_fig5() -> None:
     live = s4["live_64k_single_layer"]
     cay = s4["cayley_64k_precision"]
 
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(10.3, 3.35), gridspec_kw={"width_ratios": [1.40, 0.85, 1.05]})
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(10.5, 3.45), gridspec_kw={"width_ratios": [1.46, 0.85, 1.05]})
     fig.subplots_adjust(wspace=0.33)
 
-    # Panel A: Throughput Ratio vs. Standard GQA RoPE on H100 (Train + Unfused Decode)
+    # Panel A: Throughput Ratio vs. Matched GQA RoPE on H100 (Train + Symmetric Fused Decode vs. v1.1 Unfused)
     regimes = [
         "16:4\n1k",
         "16:4\n4k",
@@ -636,28 +656,48 @@ def make_fig5() -> None:
         "16:8\n4k",
         "16:4\nDec1",
         "16:4\nDec32",
+        "16:8\nDec1",
         "16:8\nDec32",
     ]
-    ratios = [
+    d164 = s4_dec["16_4"]
+    d168 = s4_dec["16_8"]
+    ratios_main = [
         m164_g["train_T1024"]["tok_per_sec"] / m164_r["train_T1024"]["tok_per_sec"],
         m164_g["train_T4096"]["tok_per_sec"] / m164_r["train_T4096"]["tok_per_sec"],
         m164_g["train_T16384"]["tok_per_sec"] / m164_r["train_T16384"]["tok_per_sec"],
         m168_g["train_T4096"]["tok_per_sec"] / m168_r["train_T4096"]["tok_per_sec"],
-        m164_g["decode_kv4096_B1"]["cudagraph_tok_per_sec"] / m164_r["decode_kv4096_B1"]["cudagraph_tok_per_sec"],
-        m164_g["decode_kv4096_B32"]["cudagraph_tok_per_sec"] / m164_r["decode_kv4096_B32"]["cudagraph_tok_per_sec"],
-        m168_g["decode_kv4096_B32"]["cudagraph_tok_per_sec"] / m168_r["decode_kv4096_B32"]["cudagraph_tok_per_sec"],
+        d164["graded_fused_triton_inproj"]["decode_kv4096_B1"]["cudagraph_tok_per_sec"] / d164["standard_gqa_rope_fused_triton"]["decode_kv4096_B1"]["cudagraph_tok_per_sec"],
+        d164["graded_fused_triton"]["decode_kv4096_B32"]["cudagraph_tok_per_sec"] / d164["standard_gqa_rope_fused_triton"]["decode_kv4096_B32"]["cudagraph_tok_per_sec"],
+        d168["graded_fused_triton_inproj"]["decode_kv4096_B1"]["cudagraph_tok_per_sec"] / d168["standard_gqa_rope_fused_triton"]["decode_kv4096_B1"]["cudagraph_tok_per_sec"],
+        d168["graded_fused_triton_inproj"]["decode_kv4096_B32"]["cudagraph_tok_per_sec"] / d168["standard_gqa_rope_fused_triton"]["decode_kv4096_B32"]["cudagraph_tok_per_sec"],
     ]
-    cols = [C_SO3, C_SO3, C_SO3, C_SO3_LT, C_TWIN, C_TWIN, C_TWIN]
+    ratios_unfused = [
+        d164["graded_unfused"]["decode_kv4096_B1"]["cudagraph_tok_per_sec"] / d164["standard_gqa_rope_unfused"]["decode_kv4096_B1"]["cudagraph_tok_per_sec"],
+        d164["graded_unfused"]["decode_kv4096_B32"]["cudagraph_tok_per_sec"] / d164["standard_gqa_rope_unfused"]["decode_kv4096_B32"]["cudagraph_tok_per_sec"],
+        d168["graded_unfused"]["decode_kv4096_B1"]["cudagraph_tok_per_sec"] / d168["standard_gqa_rope_unfused"]["decode_kv4096_B1"]["cudagraph_tok_per_sec"],
+        d168["graded_unfused"]["decode_kv4096_B32"]["cudagraph_tok_per_sec"] / d168["standard_gqa_rope_unfused"]["decode_kv4096_B32"]["cudagraph_tok_per_sec"],
+    ]
+    cols = [C_SO3, C_SO3, C_SO3, C_SO3_LT, C_TWIN, C_TWIN, C_TWIN, C_TWIN]
     xr = np.arange(len(regimes))
-    bars = ax1.bar(xr, [r * 100 for r in ratios], width=0.58, color=cols, edgecolor="#1E293B", lw=0.6)
+    bars = ax1.bar(xr, [r * 100 for r in ratios_main], width=0.60, color=cols, edgecolor="#1E293B", lw=0.6)
+    # Overlay hatched inner bars for v1.1 unfused decode ratios so the fusion gain is immediate!
+    ax1.bar(xr[4:], [r * 100 for r in ratios_unfused], width=0.60, color="#CBD5E1", alpha=0.80, hatch="///", edgecolor="#475569", lw=0.55)
     ax1.axhline(100.0, color="#475569", ls="--", lw=1.0)
-    for b, r in zip(bars, ratios):
-        ax1.text(b.get_x() + b.get_width() / 2, r * 100 + 2.0, f"{r*100:.1f}%", ha="center", va="bottom", fontsize=6.7, fontweight="bold")
+    for idx_b, (b, r) in enumerate(zip(bars, ratios_main)):
+        y_off = 5.5 if r * 100 > 94.5 else 2.2
+        ax1.text(b.get_x() + b.get_width() / 2, r * 100 + y_off, f"{r*100:.1f}%", ha="center", va="bottom", fontsize=6.4, fontweight="bold")
+    leg_handles = [
+        patches.Patch(facecolor=C_SO3, edgecolor="#1E293B", lw=0.6, label="Compiled Train"),
+        patches.Patch(facecolor=C_TWIN, edgecolor="#1E293B", lw=0.6, label="v1.2 Sym. Fused Dec"),
+        patches.Patch(facecolor="#CBD5E1", edgecolor="#475569", hatch="///", lw=0.55, label="v1.1 Unfused Dec"),
+    ]
     ax1.set_xticks(xr)
-    ax1.set_xticklabels(regimes, fontsize=6.9)
-    ax1.set_ylim(0, 115)
-    ax1.set_ylabel("% of Compiled GQA RoPE (H100)")
-    ax1.set_title("(A) 1.17B–1.22B GQA Train & Unfused Decode", pad=6)
+    ax1.set_xticklabels(regimes, fontsize=6.6)
+    ax1.set_ylim(0, 128)
+    ax1.set_yticks([0, 20, 40, 60, 80, 100])
+    ax1.set_ylabel("% of Matched GQA RoPE (H100)")
+    ax1.set_title("(A) 1.17B–1.22B Train & Sym. Fused Decode", pad=6)
+    ax1.legend(handles=leg_handles, loc="upper center", bbox_to_anchor=(0.50, 0.995), ncol=3, fontsize=5.7, frameon=True, framealpha=0.95, columnspacing=0.6, handlelength=1.15)
 
     # Panel B: 64k Dekker 124+4 vs Single-bf16 Decay Error (log scale)
     errs = [live["single_bf16_max_logit_err_nats"], live["dekker_124_4_max_logit_err_nats"]]

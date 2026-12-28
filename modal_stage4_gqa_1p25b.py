@@ -548,6 +548,27 @@ def run_v12_fused_decode_bench() -> Dict[str, Any]:
             assert parity[tag]["fused_vs_unfused_rel"] < 1e-4, f"Fused decode parity fail: {parity[tag]}"
             assert parity[tag]["fused_inproj_vs_unfused_rel"] < 1e-4, f"Fused+inproj parity fail: {parity[tag]}"
         del m
+        # Also verify symmetric fused Triton RoPE decode parity on standard_gqa_rope!
+        m_r = g128.GradedGQA128Transformer(cfg_mini, arm="standard_gqa_rope").to(device="cuda", dtype=torch.float32).eval()
+        with torch.no_grad():
+            full_r, _, _ = m_r(seq)
+            def _run_dec_r(fused: bool) -> torch.Tensor:
+                m_r.set_fused_decode(enabled=fused)
+                c = m_r.init_kv_cache(2, 36, device="cuda", dtype=torch.float32)
+                outs = [m_r.forward_with_kv_cache(seq[:, :16], c, return_all_logits=True)]
+                for t in range(16, 32):
+                    pt = torch.tensor([t], device="cuda", dtype=torch.int64)
+                    outs.append(
+                        m_r.forward_with_kv_cache(seq[:, t : t + 1], c, return_all_logits=False, pos_tensor=pt, fixed_kv_len=t + 1)
+                    )
+                return torch.cat(outs, dim=1)
+            lr_u = _run_dec_r(False)
+            lr_f = _run_dec_r(True)
+            s_r = max(1e-6, float(full_r.abs().max().item()))
+            parity[tag]["rope_fused_vs_prefill_rel"] = round(float((lr_f - full_r).abs().max().item()) / s_r, 8)
+            parity[tag]["rope_fused_vs_unfused_rel"] = round(float((lr_f - lr_u).abs().max().item()) / s_r, 8)
+            assert parity[tag]["rope_fused_vs_unfused_rel"] < 1e-4
+        del m_r
         torch.cuda.empty_cache()
 
     # 2. Same-GPU H100 CUDAGraph T=1 decode benchmark at 1.17B (16:4) and 1.22B (16:8)
@@ -560,15 +581,22 @@ def run_v12_fused_decode_bench() -> Dict[str, Any]:
         )
         res_cfg: Dict[str, Any] = {}
 
-        # Standard GQA RoPE baseline
+        # Standard GQA RoPE baseline: BOTH unfused eager AND symmetric fused Triton RoPE!
         torch.manual_seed(0)
         m_rope = g128.GradedGQA128Transformer(cfg, arm="standard_gqa_rope").to(device="cuda", dtype=torch.bfloat16)
-        res_cfg["standard_gqa_rope"] = {
-            "params": m_rope.count_parameters(),
-            "d_ff": m_rope.d_ff,
-            "decode_kv4096_B1": _bench_cudagraph_decode(m_rope, batch_size=1, kv_len=4096, n_steps=200),
-            "decode_kv4096_B32": _bench_cudagraph_decode(m_rope, batch_size=32, kv_len=4096, n_steps=200),
-        }
+        for r_name, r_fused in (("standard_gqa_rope_unfused", False), ("standard_gqa_rope_fused_triton", True)):
+            m_rope.set_fused_decode(enabled=r_fused)
+            res_cfg[r_name] = {
+                "params": m_rope.count_parameters(),
+                "d_ff": m_rope.d_ff,
+                "decode_kv4096_B1": _bench_cudagraph_decode(m_rope, batch_size=1, kv_len=4096, n_steps=200),
+                "decode_kv4096_B32": _bench_cudagraph_decode(m_rope, batch_size=32, kv_len=4096, n_steps=200),
+            }
+            print(
+                f"  [{tag} {r_name:30s}] B1={res_cfg[r_name]['decode_kv4096_B1']['cudagraph_tok_per_sec']:.1f} | "
+                f"B32={res_cfg[r_name]['decode_kv4096_B32']['cudagraph_tok_per_sec']:.1f}",
+                flush=True,
+            )
         del m_rope
         torch.cuda.empty_cache()
 
@@ -588,10 +616,11 @@ def run_v12_fused_decode_bench() -> Dict[str, Any]:
                 "decode_kv4096_B1": _bench_cudagraph_decode(m_gr, batch_size=1, kv_len=4096, n_steps=200),
                 "decode_kv4096_B32": _bench_cudagraph_decode(m_gr, batch_size=32, kv_len=4096, n_steps=200),
             }
-            r1 = res_cfg[mode_name]["decode_kv4096_B1"]["cudagraph_tok_per_sec"] / res_cfg["standard_gqa_rope"]["decode_kv4096_B1"]["cudagraph_tok_per_sec"]
-            r32 = res_cfg[mode_name]["decode_kv4096_B32"]["cudagraph_tok_per_sec"] / res_cfg["standard_gqa_rope"]["decode_kv4096_B32"]["cudagraph_tok_per_sec"]
+            ref_key = "standard_gqa_rope_unfused" if not fused else "standard_gqa_rope_fused_triton"
+            r1 = res_cfg[mode_name]["decode_kv4096_B1"]["cudagraph_tok_per_sec"] / res_cfg[ref_key]["decode_kv4096_B1"]["cudagraph_tok_per_sec"]
+            r32 = res_cfg[mode_name]["decode_kv4096_B32"]["cudagraph_tok_per_sec"] / res_cfg[ref_key]["decode_kv4096_B32"]["cudagraph_tok_per_sec"]
             print(
-                f"  [{tag} {mode_name:26s}] B1={res_cfg[mode_name]['decode_kv4096_B1']['cudagraph_tok_per_sec']:.1f} ({r1:.3f}x) | "
+                f"  [{tag} {mode_name:30s}] B1={res_cfg[mode_name]['decode_kv4096_B1']['cudagraph_tok_per_sec']:.1f} ({r1:.3f}x vs {ref_key[-6:]}) | "
                 f"B32={res_cfg[mode_name]['decode_kv4096_B32']['cudagraph_tok_per_sec']:.1f} ({r32:.3f}x)",
                 flush=True,
             )

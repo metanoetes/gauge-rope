@@ -1142,6 +1142,61 @@ if HAS_TRITON:
                 tl.store(Y_ptr + off_nb + 2, ny2, mask=mask_nb)
                 tl.store(Y_ptr + off_nb + 3, ny3, mask=mask_nb)
 
+    @triton.jit
+    def _standard_gqa128_rope_decode_step_kernel(
+        QKV_ptr,
+        F_ptr,
+        POS_ptr,
+        Q_ptr,
+        KC_ptr,
+        VC_ptr,
+        stride_qb,
+        stride_kcb,
+        stride_kch,
+        stride_kct,
+        stride_vcb,
+        stride_vch,
+        stride_vct,
+        H_KV: tl.constexpr,
+        G: tl.constexpr,
+    ):
+        """Symmetric fused `T = 1` RoPE + direct KV-cache scatter kernel for `StandardGQARoPEAttention128`."""
+        pid_bhk = tl.program_id(0).to(tl.int64)
+        b = pid_bhk // H_KV
+        hk = pid_bhk % H_KV
+        H_Q: tl.constexpr = H_KV * G
+
+        pos = tl.load(POS_ptr).to(tl.int64)
+        offs_p = tl.arange(0, 64).to(tl.int64)
+        p2 = 2 * offs_p
+        freq = tl.load(F_ptr + offs_p).to(tl.float32)
+        ang = pos.to(tl.float32) * freq
+        cos_p = tl.cos(ang)
+        sin_p = tl.sin(ang)
+
+        row_qkv = b * stride_qb
+        kc_row = b * stride_kcb + hk * stride_kch + pos * stride_kct
+        vc_row = b * stride_vcb + hk * stride_vch + pos * stride_vct
+
+        k_in = row_qkv + (H_Q + hk) * 128 + p2
+        k0 = tl.load(QKV_ptr + k_in).to(tl.float32)
+        k1 = tl.load(QKV_ptr + k_in + 1).to(tl.float32)
+        tl.store(KC_ptr + kc_row + p2, k0 * cos_p - k1 * sin_p)
+        tl.store(KC_ptr + kc_row + p2 + 1, k0 * sin_p + k1 * cos_p)
+
+        v_in = row_qkv + (H_Q + H_KV + hk) * 128 + p2
+        tl.store(VC_ptr + vc_row + p2, tl.load(QKV_ptr + v_in).to(tl.float32))
+        tl.store(VC_ptr + vc_row + p2 + 1, tl.load(QKV_ptr + v_in + 1).to(tl.float32))
+
+        for g_i in tl.static_range(G):
+            hq = hk * G + g_i
+            q_in = row_qkv + hq * 128 + p2
+            q_out = (b * H_Q + hq) * 128 + p2
+            q0 = tl.load(QKV_ptr + q_in).to(tl.float32)
+            q1 = tl.load(QKV_ptr + q_in + 1).to(tl.float32)
+            tl.store(Q_ptr + q_out, q0 * cos_p - q1 * sin_p)
+            tl.store(Q_ptr + q_out + 1, q0 * sin_p + q1 * cos_p)
+
 
 # ---------------------------------------------------------------------------
 # 2. Torch Custom Ops + Exact Pure-PyTorch CPU/Reference Fallbacks
@@ -2111,6 +2166,7 @@ class StandardGQARoPEAttention128(nn.Module):
         self.n_kv_heads = n_kv_heads
         self.n_rep = n_heads // n_kv_heads
         self.d_head = 128
+        self.use_fused_decode_triton = True
         self.qkv = nn.Linear(d_model, (n_heads + 2 * n_kv_heads) * 128, bias=False)
         self.o_proj = nn.Linear(d_model, d_model, bias=False)
         inv_freq = 1.0 / (rope_base ** (torch.arange(0, 128, 2, dtype=torch.float32) / 128.0))
@@ -2163,6 +2219,37 @@ class StandardGQARoPEAttention128(nn.Module):
         _ = (ema_state, clock_state, gl_state)
         B, T, _ = x.shape
         dt = k_cache.dtype
+        if T == 1 and HAS_TRITON and x.is_cuda and self.use_fused_decode_triton:
+            qkv_2d = self.qkv(x[:, 0, :])
+            pos_dev = pos_tensor if pos_tensor is not None else torch.tensor([start_pos], device=x.device, dtype=torch.int64)
+            q_out = torch.empty((B, self.n_heads, 1, 128), device=x.device, dtype=dt)
+            _standard_gqa128_rope_decode_step_kernel[(B * self.n_kv_heads,)](
+                qkv_2d,
+                self.inv_freq,
+                pos_dev,
+                q_out,
+                k_cache,
+                v_cache,
+                qkv_2d.stride(0),
+                k_cache.stride(0),
+                k_cache.stride(1),
+                k_cache.stride(2),
+                v_cache.stride(0),
+                v_cache.stride(1),
+                v_cache.stride(2),
+                H_KV=self.n_kv_heads,
+                G=self.n_rep,
+            )
+            kv_end = (
+                fixed_kv_len
+                if fixed_kv_len is not None
+                else (int(pos_tensor.max().item()) + 1 if pos_tensor is not None else (start_pos + 1))
+            )
+            attn_out = _safe_gqa_sdpa(
+                q_out, k_cache[:, :, :kv_end, :], v_cache[:, :, :kv_end, :], is_causal=False, attn_mask=None
+            )
+            return self.o_proj(attn_out.reshape(B, 1, self.d_model).to(x.dtype))
+
         qkv = self.qkv(x)
         qd = self.n_heads * 128
         kd = self.n_kv_heads * 128
@@ -2301,10 +2388,11 @@ class GradedGQA128Transformer(nn.Module):
         for blk in self.blocks:
             if hasattr(blk.attn, "use_fused_decode_triton"):
                 blk.attn.use_fused_decode_triton = bool(enabled)
-                if enabled and fuse_in_proj:
-                    blk.attn.prepare_fused_decode_proj()
-                else:
-                    blk.attn.clear_fused_decode_proj()
+                if hasattr(blk.attn, "prepare_fused_decode_proj"):
+                    if enabled and fuse_in_proj:
+                        blk.attn.prepare_fused_decode_proj()
+                    else:
+                        blk.attn.clear_fused_decode_proj()
 
     def init_kv_cache(
         self, batch_size: int, max_seq_len: int, device: torch.device | str, dtype: torch.dtype = torch.bfloat16
