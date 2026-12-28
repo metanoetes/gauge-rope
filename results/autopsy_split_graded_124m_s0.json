@@ -1,0 +1,5852 @@
+{
+  "meta": {
+    "checkpoint": "/cache/gauge_checkpoints/split_graded_so2_so3_dekker_60_4_124m_7630steps_s0.pt",
+    "arm": "split_graded_so2_so3_dekker_60_4",
+    "params": 123582966,
+    "d_ff": 3062,
+    "gpu": "NVIDIA H100 80GB HBM3",
+    "total_wall_sec": 440.9,
+    "est_usd": 0.5254
+  },
+  "part_a_geometry": {
+    "u1_calibration_meta": {
+      "n_chunks": 32,
+      "seq_len": 1024,
+      "n_tokens": 32768,
+      "global_rank23_energy": 0.2897,
+      "global_effective_rank": 2.1283,
+      "source": "train_505M.bin tail (disjoint from all val/test splits)",
+      "u1_stability_vs_val_chunks32_63_abs_cos": 0.9898
+    },
+    "datasets": {
+      "fineweb": {
+        "dataset": "fineweb",
+        "n_sequences": 32,
+        "total_tokens": 32768,
+        "min_seq_len": 1024,
+        "max_seq_len": 1024,
+        "global": {
+          "rank23_energy": 0.2947,
+          "effective_rank": 2.1439,
+          "s2_over_s1": 0.5308,
+          "s3_over_s1": 0.3667,
+          "phi_deg_mean": 101.355,
+          "phi_deg_p50_blkmean": 99.985,
+          "phi_deg_p90_blkmean": 154.703,
+          "axis_cross_abs_sin": 0.5719,
+          "quat_commutator_norm": 0.51088,
+          "holonomy_deg": {
+            "t16": 105.577,
+            "t64": 116.644,
+            "t256": 120.588,
+            "t1023": 125.507,
+            "final_tok": 125.507
+          },
+          "u1_cal_abs_cos": 0.9894,
+          "phi_deg_p50_exact": 93.263,
+          "phi_deg_p90_exact": 219.243,
+          "axis_cross_masked_frac": 0.0,
+          "rank23_block_quantiles_240": {
+            "min": 0.0125,
+            "p25": 0.2094,
+            "median": 0.296,
+            "p75": 0.3802,
+            "max": 0.5823
+          },
+          "effective_rank_block_quantiles_240": {
+            "min": 1.0779,
+            "p25": 1.8953,
+            "median": 2.1851,
+            "p75": 2.4446,
+            "max": 2.9538
+          },
+          "phi_deg_mean_block_quantiles_240": {
+            "min": 0.9582,
+            "p25": 39.6989,
+            "median": 106.8322,
+            "p75": 151.126,
+            "max": 312.6315
+          },
+          "holonomy_counts": {
+            "t16": 32,
+            "t64": 32,
+            "t256": 32,
+            "t1023": 32
+          }
+        },
+        "slow_heads_h0_h1": {
+          "rank23_energy": 0.2872,
+          "effective_rank": 2.0981,
+          "s2_over_s1": 0.5228,
+          "s3_over_s1": 0.354,
+          "phi_deg_mean": 89.389,
+          "phi_deg_p50_blkmean": 86.796,
+          "phi_deg_p90_blkmean": 142.112,
+          "axis_cross_abs_sin": 0.5364,
+          "quat_commutator_norm": 0.4051,
+          "holonomy_deg": {
+            "t16": 95.748,
+            "t64": 107.674,
+            "t256": 115.282,
+            "t1023": 124.785,
+            "final_tok": 124.785
+          },
+          "u1_cal_abs_cos": 0.9864
+        },
+        "fast_heads_h2_h3": {
+          "rank23_energy": 0.3022,
+          "effective_rank": 2.1897,
+          "s2_over_s1": 0.5388,
+          "s3_over_s1": 0.3794,
+          "phi_deg_mean": 113.321,
+          "phi_deg_p50_blkmean": 113.174,
+          "phi_deg_p90_blkmean": 167.294,
+          "axis_cross_abs_sin": 0.6075,
+          "quat_commutator_norm": 0.61666,
+          "holonomy_deg": {
+            "t16": 115.406,
+            "t64": 125.614,
+            "t256": 125.893,
+            "t1023": 126.229,
+            "final_tok": 126.229
+          },
+          "u1_cal_abs_cos": 0.9924
+        },
+        "per_layer": [
+          {
+            "layer": 0,
+            "clock_mode": "ema",
+            "rank23_energy": 0.2852,
+            "rank23_energy_slow": 0.2607,
+            "rank23_energy_fast": 0.3098,
+            "effective_rank": 2.1572,
+            "s2_over_s1": 0.5058,
+            "s3_over_s1": 0.3793,
+            "phi_deg_mean": 133.205,
+            "phi_deg_p50": 129.997,
+            "phi_deg_p90": 215.488,
+            "axis_cross_abs_sin": 0.6834,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.86211,
+            "holonomy_deg": {
+              "t16": 124.607,
+              "t64": 125.709,
+              "t256": 125.472,
+              "t1023": 127.616,
+              "final_tok": 127.616
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.2118,
+                "effective_rank": 1.8854,
+                "s2_over_s1": 0.4424,
+                "s3_over_s1": 0.2647,
+                "phi_deg_mean": 135.092,
+                "axis_cross_abs_sin": 0.6359,
+                "quat_commutator_norm": 0.74339,
+                "holonomy_final_deg": 129.443,
+                "block_rank23_energy": [
+                  0.1722,
+                  0.2541,
+                  0.2967,
+                  0.21,
+                  0.1263
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3095,
+                "effective_rank": 2.2398,
+                "s2_over_s1": 0.527,
+                "s3_over_s1": 0.4226,
+                "phi_deg_mean": 118.493,
+                "axis_cross_abs_sin": 0.6956,
+                "quat_commutator_norm": 0.79954,
+                "holonomy_final_deg": 130.031,
+                "block_rank23_energy": [
+                  0.3271,
+                  0.2106,
+                  0.2991,
+                  0.499,
+                  0.2116
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2404,
+                "effective_rank": 2.0026,
+                "s2_over_s1": 0.4544,
+                "s3_over_s1": 0.3247,
+                "phi_deg_mean": 156.742,
+                "axis_cross_abs_sin": 0.6707,
+                "quat_commutator_norm": 0.94439,
+                "holonomy_final_deg": 125.94,
+                "block_rank23_energy": [
+                  0.2577,
+                  0.307,
+                  0.3521,
+                  0.1851,
+                  0.1
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3792,
+                "effective_rank": 2.5011,
+                "s2_over_s1": 0.5996,
+                "s3_over_s1": 0.5051,
+                "phi_deg_mean": 122.494,
+                "axis_cross_abs_sin": 0.7312,
+                "quat_commutator_norm": 0.96112,
+                "holonomy_final_deg": 125.05,
+                "block_rank23_energy": [
+                  0.4594,
+                  0.3202,
+                  0.3212,
+                  0.3889,
+                  0.406
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9998
+          },
+          {
+            "layer": 1,
+            "clock_mode": "ema",
+            "rank23_energy": 0.31,
+            "rank23_energy_slow": 0.3011,
+            "rank23_energy_fast": 0.319,
+            "effective_rank": 2.1934,
+            "s2_over_s1": 0.5542,
+            "s3_over_s1": 0.3851,
+            "phi_deg_mean": 141.234,
+            "phi_deg_p50": 143.232,
+            "phi_deg_p90": 209.547,
+            "axis_cross_abs_sin": 0.6382,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.90366,
+            "holonomy_deg": {
+              "t16": 128.409,
+              "t64": 127.797,
+              "t256": 124.418,
+              "t1023": 125.393,
+              "final_tok": 125.393
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.245,
+                "effective_rank": 1.9982,
+                "s2_over_s1": 0.4533,
+                "s3_over_s1": 0.3401,
+                "phi_deg_mean": 149.381,
+                "axis_cross_abs_sin": 0.5646,
+                "quat_commutator_norm": 0.75901,
+                "holonomy_final_deg": 129.856,
+                "block_rank23_energy": [
+                  0.0808,
+                  0.1012,
+                  0.2557,
+                  0.3416,
+                  0.4459
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3571,
+                "effective_rank": 2.3072,
+                "s2_over_s1": 0.6277,
+                "s3_over_s1": 0.4403,
+                "phi_deg_mean": 126.941,
+                "axis_cross_abs_sin": 0.6533,
+                "quat_commutator_norm": 0.77907,
+                "holonomy_final_deg": 124.126,
+                "block_rank23_energy": [
+                  0.2552,
+                  0.569,
+                  0.1427,
+                  0.2952,
+                  0.5235
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2491,
+                "effective_rank": 2.004,
+                "s2_over_s1": 0.4833,
+                "s3_over_s1": 0.305,
+                "phi_deg_mean": 155.948,
+                "axis_cross_abs_sin": 0.6242,
+                "quat_commutator_norm": 1.00714,
+                "holonomy_final_deg": 123.89,
+                "block_rank23_energy": [
+                  0.2493,
+                  0.1827,
+                  0.168,
+                  0.363,
+                  0.2824
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3889,
+                "effective_rank": 2.4643,
+                "s2_over_s1": 0.6524,
+                "s3_over_s1": 0.4549,
+                "phi_deg_mean": 132.667,
+                "axis_cross_abs_sin": 0.7109,
+                "quat_commutator_norm": 1.0694,
+                "holonomy_final_deg": 123.701,
+                "block_rank23_energy": [
+                  0.4652,
+                  0.3372,
+                  0.4236,
+                  0.3852,
+                  0.3331
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9964
+          },
+          {
+            "layer": 2,
+            "clock_mode": "linear",
+            "rank23_energy": 0.3258,
+            "rank23_energy_slow": 0.3545,
+            "rank23_energy_fast": 0.2972,
+            "effective_rank": 2.2753,
+            "s2_over_s1": 0.564,
+            "s3_over_s1": 0.4069,
+            "phi_deg_mean": 99.697,
+            "phi_deg_p50": 76.795,
+            "phi_deg_p90": 232.488,
+            "axis_cross_abs_sin": 0.6504,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.47967,
+            "holonomy_deg": {
+              "t16": 119.261,
+              "t64": 128.652,
+              "t256": 123.621,
+              "t1023": 124.332,
+              "final_tok": 124.332
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.3526,
+                "effective_rank": 2.3985,
+                "s2_over_s1": 0.588,
+                "s3_over_s1": 0.4432,
+                "phi_deg_mean": 38.781,
+                "axis_cross_abs_sin": 0.6554,
+                "quat_commutator_norm": 0.12931,
+                "holonomy_final_deg": 126.081,
+                "block_rank23_energy": [
+                  0.313,
+                  0.3566,
+                  0.3983,
+                  0.3174,
+                  0.3775
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3564,
+                "effective_rank": 2.3952,
+                "s2_over_s1": 0.5729,
+                "s3_over_s1": 0.4876,
+                "phi_deg_mean": 75.131,
+                "axis_cross_abs_sin": 0.6622,
+                "quat_commutator_norm": 0.39307,
+                "holonomy_final_deg": 126.309,
+                "block_rank23_energy": [
+                  0.2954,
+                  0.3955,
+                  0.461,
+                  0.486,
+                  0.1439
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2331,
+                "effective_rank": 1.9997,
+                "s2_over_s1": 0.436,
+                "s3_over_s1": 0.3351,
+                "phi_deg_mean": 213.28,
+                "axis_cross_abs_sin": 0.5827,
+                "quat_commutator_norm": 0.94161,
+                "holonomy_final_deg": 119.995,
+                "block_rank23_energy": [
+                  0.304,
+                  0.2406,
+                  0.1806,
+                  0.2268,
+                  0.2138
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3612,
+                "effective_rank": 2.308,
+                "s2_over_s1": 0.6592,
+                "s3_over_s1": 0.3618,
+                "phi_deg_mean": 71.594,
+                "axis_cross_abs_sin": 0.7015,
+                "quat_commutator_norm": 0.45467,
+                "holonomy_final_deg": 124.944,
+                "block_rank23_energy": [
+                  0.4709,
+                  0.3317,
+                  0.3867,
+                  0.3702,
+                  0.2464
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9993
+          },
+          {
+            "layer": 3,
+            "clock_mode": "linear",
+            "rank23_energy": 0.3391,
+            "rank23_energy_slow": 0.2882,
+            "rank23_energy_fast": 0.39,
+            "effective_rank": 2.2983,
+            "s2_over_s1": 0.5797,
+            "s3_over_s1": 0.439,
+            "phi_deg_mean": 82.32,
+            "phi_deg_p50": 53.459,
+            "phi_deg_p90": 204.644,
+            "axis_cross_abs_sin": 0.657,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.39299,
+            "holonomy_deg": {
+              "t16": 117.285,
+              "t64": 125.205,
+              "t256": 123.66,
+              "t1023": 128.493,
+              "final_tok": 128.493
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.2699,
+                "effective_rank": 2.0876,
+                "s2_over_s1": 0.4883,
+                "s3_over_s1": 0.3661,
+                "phi_deg_mean": 67.407,
+                "axis_cross_abs_sin": 0.6274,
+                "quat_commutator_norm": 0.26528,
+                "holonomy_final_deg": 134.222,
+                "block_rank23_energy": [
+                  0.4971,
+                  0.0815,
+                  0.2468,
+                  0.2307,
+                  0.2936
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3065,
+                "effective_rank": 2.195,
+                "s2_over_s1": 0.5192,
+                "s3_over_s1": 0.4405,
+                "phi_deg_mean": 167.832,
+                "axis_cross_abs_sin": 0.6301,
+                "quat_commutator_norm": 0.88771,
+                "holonomy_final_deg": 127.249,
+                "block_rank23_energy": [
+                  0.3723,
+                  0.5823,
+                  0.2074,
+                  0.1696,
+                  0.2011
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.351,
+                "effective_rank": 2.3644,
+                "s2_over_s1": 0.5868,
+                "s3_over_s1": 0.456,
+                "phi_deg_mean": 48.199,
+                "axis_cross_abs_sin": 0.6966,
+                "quat_commutator_norm": 0.2095,
+                "holonomy_final_deg": 124.604,
+                "block_rank23_energy": [
+                  0.1798,
+                  0.2545,
+                  0.4597,
+                  0.477,
+                  0.3839
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.4291,
+                "effective_rank": 2.5461,
+                "s2_over_s1": 0.7244,
+                "s3_over_s1": 0.4934,
+                "phi_deg_mean": 45.84,
+                "axis_cross_abs_sin": 0.6739,
+                "quat_commutator_norm": 0.20946,
+                "holonomy_final_deg": 127.899,
+                "block_rank23_energy": [
+                  0.5228,
+                  0.4527,
+                  0.2579,
+                  0.5122,
+                  0.3997
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9954
+          },
+          {
+            "layer": 4,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2472,
+            "rank23_energy_slow": 0.2988,
+            "rank23_energy_fast": 0.1955,
+            "effective_rank": 1.977,
+            "s2_over_s1": 0.4785,
+            "s3_over_s1": 0.3093,
+            "phi_deg_mean": 137.948,
+            "phi_deg_p50": 154.12,
+            "phi_deg_p90": 251.163,
+            "axis_cross_abs_sin": 0.5397,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.56311,
+            "holonomy_deg": {
+              "t16": 103.951,
+              "t64": 114.156,
+              "t256": 122.152,
+              "t1023": 128.564,
+              "final_tok": 128.564
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.4205,
+                "effective_rank": 2.4614,
+                "s2_over_s1": 0.7409,
+                "s3_over_s1": 0.4244,
+                "phi_deg_mean": 7.444,
+                "axis_cross_abs_sin": 0.6447,
+                "quat_commutator_norm": 0.00791,
+                "holonomy_final_deg": 124.085,
+                "block_rank23_energy": [
+                  0.3808,
+                  0.3115,
+                  0.4898,
+                  0.5152,
+                  0.4054
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.177,
+                "effective_rank": 1.7759,
+                "s2_over_s1": 0.3658,
+                "s3_over_s1": 0.2741,
+                "phi_deg_mean": 224.101,
+                "axis_cross_abs_sin": 0.4784,
+                "quat_commutator_norm": 0.72714,
+                "holonomy_final_deg": 130.129,
+                "block_rank23_energy": [
+                  0.2408,
+                  0.305,
+                  0.1198,
+                  0.1528,
+                  0.0669
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2097,
+                "effective_rank": 1.8848,
+                "s2_over_s1": 0.4221,
+                "s3_over_s1": 0.2801,
+                "phi_deg_mean": 150.097,
+                "axis_cross_abs_sin": 0.5433,
+                "quat_commutator_norm": 0.69676,
+                "holonomy_final_deg": 129.053,
+                "block_rank23_energy": [
+                  0.2431,
+                  0.3226,
+                  0.0734,
+                  0.1494,
+                  0.26
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.1813,
+                "effective_rank": 1.7859,
+                "s2_over_s1": 0.3851,
+                "s3_over_s1": 0.2588,
+                "phi_deg_mean": 170.149,
+                "axis_cross_abs_sin": 0.4926,
+                "quat_commutator_norm": 0.82065,
+                "holonomy_final_deg": 130.99,
+                "block_rank23_energy": [
+                  0.1863,
+                  0.2709,
+                  0.1607,
+                  0.107,
+                  0.1819
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9991
+          },
+          {
+            "layer": 5,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2445,
+            "rank23_energy_slow": 0.2379,
+            "rank23_energy_fast": 0.251,
+            "effective_rank": 1.9714,
+            "s2_over_s1": 0.4683,
+            "s3_over_s1": 0.3031,
+            "phi_deg_mean": 81.094,
+            "phi_deg_p50": 45.432,
+            "phi_deg_p90": 211.567,
+            "axis_cross_abs_sin": 0.5645,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.40617,
+            "holonomy_deg": {
+              "t16": 86.339,
+              "t64": 100.766,
+              "t256": 112.014,
+              "t1023": 121.028,
+              "final_tok": 121.028
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.1871,
+                "effective_rank": 1.6406,
+                "s2_over_s1": 0.4274,
+                "s3_over_s1": 0.1639,
+                "phi_deg_mean": 1.679,
+                "axis_cross_abs_sin": 0.4065,
+                "quat_commutator_norm": 0.00057,
+                "holonomy_final_deg": 111.996,
+                "block_rank23_energy": [
+                  0.0786,
+                  0.4284,
+                  0.2789,
+                  0.1207,
+                  0.0287
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2888,
+                "effective_rank": 2.1762,
+                "s2_over_s1": 0.4977,
+                "s3_over_s1": 0.3945,
+                "phi_deg_mean": 149.988,
+                "axis_cross_abs_sin": 0.6005,
+                "quat_commutator_norm": 0.79633,
+                "holonomy_final_deg": 128.244,
+                "block_rank23_energy": [
+                  0.3353,
+                  0.0758,
+                  0.3773,
+                  0.2565,
+                  0.3991
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2108,
+                "effective_rank": 1.9182,
+                "s2_over_s1": 0.3991,
+                "s3_over_s1": 0.3251,
+                "phi_deg_mean": 150.239,
+                "axis_cross_abs_sin": 0.5958,
+                "quat_commutator_norm": 0.76761,
+                "holonomy_final_deg": 118.299,
+                "block_rank23_energy": [
+                  0.2182,
+                  0.2319,
+                  0.1245,
+                  0.1532,
+                  0.3263
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.2912,
+                "effective_rank": 2.1508,
+                "s2_over_s1": 0.5491,
+                "s3_over_s1": 0.3291,
+                "phi_deg_mean": 22.468,
+                "axis_cross_abs_sin": 0.6551,
+                "quat_commutator_norm": 0.06019,
+                "holonomy_final_deg": 125.574,
+                "block_rank23_energy": [
+                  0.2913,
+                  0.2384,
+                  0.2429,
+                  0.3208,
+                  0.3627
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9994
+          },
+          {
+            "layer": 6,
+            "clock_mode": "linear",
+            "rank23_energy": 0.3098,
+            "rank23_energy_slow": 0.2964,
+            "rank23_energy_fast": 0.3232,
+            "effective_rank": 2.1921,
+            "s2_over_s1": 0.5564,
+            "s3_over_s1": 0.3763,
+            "phi_deg_mean": 39.121,
+            "phi_deg_p50": 23.611,
+            "phi_deg_p90": 100.119,
+            "axis_cross_abs_sin": 0.5757,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.14952,
+            "holonomy_deg": {
+              "t16": 86.931,
+              "t64": 115.888,
+              "t256": 124.192,
+              "t1023": 127.461,
+              "final_tok": 127.461
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.2657,
+                "effective_rank": 1.9741,
+                "s2_over_s1": 0.5163,
+                "s3_over_s1": 0.2901,
+                "phi_deg_mean": 12.554,
+                "axis_cross_abs_sin": 0.4149,
+                "quat_commutator_norm": 0.01372,
+                "holonomy_final_deg": 130.137,
+                "block_rank23_energy": [
+                  0.3422,
+                  0.5236,
+                  0.0137,
+                  0.2101,
+                  0.2386
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3272,
+                "effective_rank": 2.2611,
+                "s2_over_s1": 0.5648,
+                "s3_over_s1": 0.4358,
+                "phi_deg_mean": 50.19,
+                "axis_cross_abs_sin": 0.5967,
+                "quat_commutator_norm": 0.17677,
+                "holonomy_final_deg": 129.357,
+                "block_rank23_energy": [
+                  0.3469,
+                  0.2977,
+                  0.1421,
+                  0.5805,
+                  0.2689
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.3068,
+                "effective_rank": 2.2214,
+                "s2_over_s1": 0.5449,
+                "s3_over_s1": 0.3932,
+                "phi_deg_mean": 48.673,
+                "axis_cross_abs_sin": 0.6126,
+                "quat_commutator_norm": 0.20571,
+                "holonomy_final_deg": 126.601,
+                "block_rank23_energy": [
+                  0.1869,
+                  0.2793,
+                  0.5014,
+                  0.268,
+                  0.2986
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3395,
+                "effective_rank": 2.3117,
+                "s2_over_s1": 0.5994,
+                "s3_over_s1": 0.3859,
+                "phi_deg_mean": 45.068,
+                "axis_cross_abs_sin": 0.6787,
+                "quat_commutator_norm": 0.20188,
+                "holonomy_final_deg": 123.748,
+                "block_rank23_energy": [
+                  0.2937,
+                  0.3638,
+                  0.3833,
+                  0.3584,
+                  0.2986
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.988
+          },
+          {
+            "layer": 7,
+            "clock_mode": "linear",
+            "rank23_energy": 0.3029,
+            "rank23_energy_slow": 0.3098,
+            "rank23_energy_fast": 0.2959,
+            "effective_rank": 2.1472,
+            "s2_over_s1": 0.5545,
+            "s3_over_s1": 0.3416,
+            "phi_deg_mean": 63.701,
+            "phi_deg_p50": 29.597,
+            "phi_deg_p90": 176.088,
+            "axis_cross_abs_sin": 0.4796,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.29071,
+            "holonomy_deg": {
+              "t16": 91.013,
+              "t64": 109.593,
+              "t256": 115.035,
+              "t1023": 125.092,
+              "final_tok": 125.092
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.346,
+                "effective_rank": 2.1795,
+                "s2_over_s1": 0.6709,
+                "s3_over_s1": 0.2675,
+                "phi_deg_mean": 3.973,
+                "axis_cross_abs_sin": 0.2902,
+                "quat_commutator_norm": 0.00211,
+                "holonomy_final_deg": 116.288,
+                "block_rank23_energy": [
+                  0.4063,
+                  0.3455,
+                  0.317,
+                  0.3882,
+                  0.2733
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2735,
+                "effective_rank": 2.0967,
+                "s2_over_s1": 0.4587,
+                "s3_over_s1": 0.3944,
+                "phi_deg_mean": 86.247,
+                "axis_cross_abs_sin": 0.5204,
+                "quat_commutator_norm": 0.29054,
+                "holonomy_final_deg": 126.928,
+                "block_rank23_energy": [
+                  0.3458,
+                  0.1601,
+                  0.0233,
+                  0.3473,
+                  0.4912
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2812,
+                "effective_rank": 2.0766,
+                "s2_over_s1": 0.5546,
+                "s3_over_s1": 0.288,
+                "phi_deg_mean": 136.946,
+                "axis_cross_abs_sin": 0.5632,
+                "quat_commutator_norm": 0.78121,
+                "holonomy_final_deg": 130.729,
+                "block_rank23_energy": [
+                  0.2785,
+                  0.3819,
+                  0.1714,
+                  0.2506,
+                  0.3237
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3106,
+                "effective_rank": 2.2358,
+                "s2_over_s1": 0.5337,
+                "s3_over_s1": 0.4167,
+                "phi_deg_mean": 27.637,
+                "axis_cross_abs_sin": 0.5445,
+                "quat_commutator_norm": 0.08899,
+                "holonomy_final_deg": 126.422,
+                "block_rank23_energy": [
+                  0.3871,
+                  0.4995,
+                  0.2201,
+                  0.158,
+                  0.2885
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9977
+          },
+          {
+            "layer": 8,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2592,
+            "rank23_energy_slow": 0.206,
+            "rank23_energy_fast": 0.3125,
+            "effective_rank": 2.0248,
+            "s2_over_s1": 0.4772,
+            "s3_over_s1": 0.3353,
+            "phi_deg_mean": 63.566,
+            "phi_deg_p50": 23.794,
+            "phi_deg_p90": 180.543,
+            "axis_cross_abs_sin": 0.4817,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.28732,
+            "holonomy_deg": {
+              "t16": 86.512,
+              "t64": 106.646,
+              "t256": 117.336,
+              "t1023": 125.062,
+              "final_tok": 125.062
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.1399,
+                "effective_rank": 1.6037,
+                "s2_over_s1": 0.3158,
+                "s3_over_s1": 0.2033,
+                "phi_deg_mean": 11.347,
+                "axis_cross_abs_sin": 0.3378,
+                "quat_commutator_norm": 0.00925,
+                "holonomy_final_deg": 118.282,
+                "block_rank23_energy": [
+                  0.0402,
+                  0.2037,
+                  0.1469,
+                  0.2946,
+                  0.0142
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2721,
+                "effective_rank": 2.0759,
+                "s2_over_s1": 0.4838,
+                "s3_over_s1": 0.3668,
+                "phi_deg_mean": 118.903,
+                "axis_cross_abs_sin": 0.5323,
+                "quat_commutator_norm": 0.48694,
+                "holonomy_final_deg": 125.064,
+                "block_rank23_energy": [
+                  0.0359,
+                  0.2194,
+                  0.4314,
+                  0.2046,
+                  0.4693
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.3273,
+                "effective_rank": 2.1911,
+                "s2_over_s1": 0.5984,
+                "s3_over_s1": 0.366,
+                "phi_deg_mean": 11.522,
+                "axis_cross_abs_sin": 0.4471,
+                "quat_commutator_norm": 0.01508,
+                "holonomy_final_deg": 129.123,
+                "block_rank23_energy": [
+                  0.493,
+                  0.2841,
+                  0.4629,
+                  0.2416,
+                  0.155
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.2976,
+                "effective_rank": 2.2283,
+                "s2_over_s1": 0.5106,
+                "s3_over_s1": 0.4051,
+                "phi_deg_mean": 112.49,
+                "axis_cross_abs_sin": 0.6097,
+                "quat_commutator_norm": 0.63801,
+                "holonomy_final_deg": 127.781,
+                "block_rank23_energy": [
+                  0.2213,
+                  0.3318,
+                  0.3424,
+                  0.3776,
+                  0.215
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9684
+          },
+          {
+            "layer": 9,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2907,
+            "rank23_energy_slow": 0.2727,
+            "rank23_energy_fast": 0.3086,
+            "effective_rank": 2.0737,
+            "s2_over_s1": 0.5412,
+            "s3_over_s1": 0.3214,
+            "phi_deg_mean": 124.872,
+            "phi_deg_p50": 131.222,
+            "phi_deg_p90": 243.742,
+            "axis_cross_abs_sin": 0.4874,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.56201,
+            "holonomy_deg": {
+              "t16": 101.402,
+              "t64": 108.106,
+              "t256": 113.101,
+              "t1023": 120.476,
+              "final_tok": 120.476
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.2976,
+                "effective_rank": 1.8939,
+                "s2_over_s1": 0.6336,
+                "s3_over_s1": 0.162,
+                "phi_deg_mean": 2.188,
+                "axis_cross_abs_sin": 0.3213,
+                "quat_commutator_norm": 0.00108,
+                "holonomy_final_deg": 102.434,
+                "block_rank23_energy": [
+                  0.1077,
+                  0.226,
+                  0.5024,
+                  0.2953,
+                  0.3566
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2478,
+                "effective_rank": 1.9834,
+                "s2_over_s1": 0.4251,
+                "s3_over_s1": 0.3763,
+                "phi_deg_mean": 214.841,
+                "axis_cross_abs_sin": 0.4534,
+                "quat_commutator_norm": 0.70968,
+                "holonomy_final_deg": 125.251,
+                "block_rank23_energy": [
+                  0.2862,
+                  0.5585,
+                  0.0125,
+                  0.157,
+                  0.2249
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2879,
+                "effective_rank": 2.1501,
+                "s2_over_s1": 0.5183,
+                "s3_over_s1": 0.3612,
+                "phi_deg_mean": 175.524,
+                "axis_cross_abs_sin": 0.5328,
+                "quat_commutator_norm": 0.81134,
+                "holonomy_final_deg": 125.301,
+                "block_rank23_energy": [
+                  0.3102,
+                  0.3355,
+                  0.1261,
+                  0.2453,
+                  0.4227
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3293,
+                "effective_rank": 2.2675,
+                "s2_over_s1": 0.588,
+                "s3_over_s1": 0.3862,
+                "phi_deg_mean": 106.934,
+                "axis_cross_abs_sin": 0.642,
+                "quat_commutator_norm": 0.72592,
+                "holonomy_final_deg": 128.919,
+                "block_rank23_energy": [
+                  0.38,
+                  0.4686,
+                  0.219,
+                  0.2696,
+                  0.3093
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9909
+          },
+          {
+            "layer": 10,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2947,
+            "rank23_energy_slow": 0.2517,
+            "rank23_energy_fast": 0.3377,
+            "effective_rank": 2.1596,
+            "s2_over_s1": 0.5257,
+            "s3_over_s1": 0.378,
+            "phi_deg_mean": 92.885,
+            "phi_deg_p50": 90.787,
+            "phi_deg_p90": 196.503,
+            "axis_cross_abs_sin": 0.5419,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.48876,
+            "holonomy_deg": {
+              "t16": 97.169,
+              "t64": 110.495,
+              "t256": 121.039,
+              "t1023": 125.19,
+              "final_tok": 125.19
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.2101,
+                "effective_rank": 1.8363,
+                "s2_over_s1": 0.4415,
+                "s3_over_s1": 0.2475,
+                "phi_deg_mean": 4.183,
+                "axis_cross_abs_sin": 0.4545,
+                "quat_commutator_norm": 0.00464,
+                "holonomy_final_deg": 124.983,
+                "block_rank23_energy": [
+                  0.171,
+                  0.3176,
+                  0.0456,
+                  0.1606,
+                  0.3558
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2932,
+                "effective_rank": 2.1634,
+                "s2_over_s1": 0.5211,
+                "s3_over_s1": 0.3815,
+                "phi_deg_mean": 90.462,
+                "axis_cross_abs_sin": 0.5262,
+                "quat_commutator_norm": 0.35601,
+                "holonomy_final_deg": 119.409,
+                "block_rank23_energy": [
+                  0.2455,
+                  0.2771,
+                  0.3761,
+                  0.0776,
+                  0.4898
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.3626,
+                "effective_rank": 2.3913,
+                "s2_over_s1": 0.5776,
+                "s3_over_s1": 0.5108,
+                "phi_deg_mean": 148.488,
+                "axis_cross_abs_sin": 0.5783,
+                "quat_commutator_norm": 0.78913,
+                "holonomy_final_deg": 129.725,
+                "block_rank23_energy": [
+                  0.5291,
+                  0.5306,
+                  0.3096,
+                  0.1324,
+                  0.3114
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3127,
+                "effective_rank": 2.2477,
+                "s2_over_s1": 0.5627,
+                "s3_over_s1": 0.3723,
+                "phi_deg_mean": 128.407,
+                "axis_cross_abs_sin": 0.6088,
+                "quat_commutator_norm": 0.80525,
+                "holonomy_final_deg": 126.643,
+                "block_rank23_energy": [
+                  0.369,
+                  0.2216,
+                  0.338,
+                  0.3315,
+                  0.3037
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9939
+          },
+          {
+            "layer": 11,
+            "clock_mode": "linear",
+            "rank23_energy": 0.3271,
+            "rank23_energy_slow": 0.3682,
+            "rank23_energy_fast": 0.286,
+            "effective_rank": 2.2567,
+            "s2_over_s1": 0.5642,
+            "s3_over_s1": 0.425,
+            "phi_deg_mean": 156.615,
+            "phi_deg_p50": 164.182,
+            "phi_deg_p90": 242.488,
+            "axis_cross_abs_sin": 0.5636,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.74452,
+            "holonomy_deg": {
+              "t16": 124.044,
+              "t64": 126.714,
+              "t256": 125.011,
+              "t1023": 127.378,
+              "final_tok": 127.378
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.3551,
+                "effective_rank": 2.3166,
+                "s2_over_s1": 0.6244,
+                "s3_over_s1": 0.4359,
+                "phi_deg_mean": 119.834,
+                "axis_cross_abs_sin": 0.6108,
+                "quat_commutator_norm": 0.5908,
+                "holonomy_final_deg": 127.617,
+                "block_rank23_energy": [
+                  0.5777,
+                  0.337,
+                  0.4699,
+                  0.2407,
+                  0.1505
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3813,
+                "effective_rank": 2.4082,
+                "s2_over_s1": 0.6405,
+                "s3_over_s1": 0.4731,
+                "phi_deg_mean": 168.334,
+                "axis_cross_abs_sin": 0.5602,
+                "quat_commutator_norm": 0.79254,
+                "holonomy_final_deg": 127.322,
+                "block_rank23_energy": [
+                  0.5615,
+                  0.4342,
+                  0.4168,
+                  0.3711,
+                  0.1228
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.1932,
+                "effective_rank": 1.8366,
+                "s2_over_s1": 0.3781,
+                "s3_over_s1": 0.2947,
+                "phi_deg_mean": 191.82,
+                "axis_cross_abs_sin": 0.4686,
+                "quat_commutator_norm": 0.73553,
+                "holonomy_final_deg": 129.74,
+                "block_rank23_energy": [
+                  0.042,
+                  0.1502,
+                  0.3263,
+                  0.278,
+                  0.1692
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3789,
+                "effective_rank": 2.4654,
+                "s2_over_s1": 0.6137,
+                "s3_over_s1": 0.4965,
+                "phi_deg_mean": 146.47,
+                "axis_cross_abs_sin": 0.6147,
+                "quat_commutator_norm": 0.85921,
+                "holonomy_final_deg": 124.834,
+                "block_rank23_energy": [
+                  0.2052,
+                  0.5015,
+                  0.3162,
+                  0.4194,
+                  0.4524
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9451
+          }
+        ]
+      },
+      "python": {
+        "dataset": "python",
+        "n_sequences": 32,
+        "total_tokens": 32768,
+        "min_seq_len": 1024,
+        "max_seq_len": 1024,
+        "global": {
+          "rank23_energy": 0.2515,
+          "effective_rank": 1.9922,
+          "s2_over_s1": 0.4808,
+          "s3_over_s1": 0.3128,
+          "phi_deg_mean": 87.912,
+          "phi_deg_p50_blkmean": 83.893,
+          "phi_deg_p90_blkmean": 138.683,
+          "axis_cross_abs_sin": 0.4343,
+          "quat_commutator_norm": 0.32617,
+          "holonomy_deg": {
+            "t16": 101.206,
+            "t64": 117.429,
+            "t256": 122.5,
+            "t1023": 125.309,
+            "final_tok": 125.309
+          },
+          "u1_cal_abs_cos": 0.8844,
+          "phi_deg_p50_exact": 68.178,
+          "phi_deg_p90_exact": 209.49,
+          "axis_cross_masked_frac": 0.0,
+          "rank23_block_quantiles_240": {
+            "min": 0.0109,
+            "p25": 0.1486,
+            "median": 0.239,
+            "p75": 0.3451,
+            "max": 0.5763
+          },
+          "effective_rank_block_quantiles_240": {
+            "min": 1.0689,
+            "p25": 1.6661,
+            "median": 1.9741,
+            "p75": 2.3115,
+            "max": 2.872
+          },
+          "phi_deg_mean_block_quantiles_240": {
+            "min": 1.5955,
+            "p25": 36.377,
+            "median": 80.664,
+            "p75": 125.9147,
+            "max": 309.4592
+          },
+          "holonomy_counts": {
+            "t16": 32,
+            "t64": 32,
+            "t256": 32,
+            "t1023": 32
+          }
+        },
+        "slow_heads_h0_h1": {
+          "rank23_energy": 0.2416,
+          "effective_rank": 1.9449,
+          "s2_over_s1": 0.4696,
+          "s3_over_s1": 0.2946,
+          "phi_deg_mean": 74.77,
+          "phi_deg_p50_blkmean": 70.103,
+          "phi_deg_p90_blkmean": 124.598,
+          "axis_cross_abs_sin": 0.4119,
+          "quat_commutator_norm": 0.25692,
+          "holonomy_deg": {
+            "t16": 90.982,
+            "t64": 110.346,
+            "t256": 118.313,
+            "t1023": 123.482,
+            "final_tok": 123.482
+          },
+          "u1_cal_abs_cos": 0.8745
+        },
+        "fast_heads_h2_h3": {
+          "rank23_energy": 0.2614,
+          "effective_rank": 2.0395,
+          "s2_over_s1": 0.492,
+          "s3_over_s1": 0.331,
+          "phi_deg_mean": 101.053,
+          "phi_deg_p50_blkmean": 97.682,
+          "phi_deg_p90_blkmean": 152.769,
+          "axis_cross_abs_sin": 0.4567,
+          "quat_commutator_norm": 0.39543,
+          "holonomy_deg": {
+            "t16": 111.431,
+            "t64": 124.512,
+            "t256": 126.688,
+            "t1023": 127.136,
+            "final_tok": 127.136
+          },
+          "u1_cal_abs_cos": 0.8944
+        },
+        "per_layer": [
+          {
+            "layer": 0,
+            "clock_mode": "ema",
+            "rank23_energy": 0.2807,
+            "rank23_energy_slow": 0.2505,
+            "rank23_energy_fast": 0.311,
+            "effective_rank": 2.1029,
+            "s2_over_s1": 0.519,
+            "s3_over_s1": 0.3446,
+            "phi_deg_mean": 98.325,
+            "phi_deg_p50": 95.154,
+            "phi_deg_p90": 187.493,
+            "axis_cross_abs_sin": 0.4943,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.52632,
+            "holonomy_deg": {
+              "t16": 119.813,
+              "t64": 127.001,
+              "t256": 123.032,
+              "t1023": 125.912,
+              "final_tok": 125.912
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.217,
+                "effective_rank": 1.8649,
+                "s2_over_s1": 0.46,
+                "s3_over_s1": 0.241,
+                "phi_deg_mean": 80.478,
+                "axis_cross_abs_sin": 0.4742,
+                "quat_commutator_norm": 0.38652,
+                "holonomy_final_deg": 124.604,
+                "block_rank23_energy": [
+                  0.2989,
+                  0.1293,
+                  0.2704,
+                  0.275,
+                  0.1116
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2839,
+                "effective_rank": 2.1361,
+                "s2_over_s1": 0.5124,
+                "s3_over_s1": 0.3699,
+                "phi_deg_mean": 82.511,
+                "axis_cross_abs_sin": 0.5005,
+                "quat_commutator_norm": 0.46844,
+                "holonomy_final_deg": 124.539,
+                "block_rank23_energy": [
+                  0.3917,
+                  0.2524,
+                  0.1887,
+                  0.4347,
+                  0.152
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2609,
+                "effective_rank": 2.0532,
+                "s2_over_s1": 0.474,
+                "s3_over_s1": 0.3473,
+                "phi_deg_mean": 118.63,
+                "axis_cross_abs_sin": 0.4796,
+                "quat_commutator_norm": 0.59488,
+                "holonomy_final_deg": 127.605,
+                "block_rank23_energy": [
+                  0.2677,
+                  0.398,
+                  0.4008,
+                  0.1739,
+                  0.064
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3611,
+                "effective_rank": 2.3573,
+                "s2_over_s1": 0.6296,
+                "s3_over_s1": 0.4202,
+                "phi_deg_mean": 111.681,
+                "axis_cross_abs_sin": 0.5228,
+                "quat_commutator_norm": 0.65546,
+                "holonomy_final_deg": 126.899,
+                "block_rank23_energy": [
+                  0.3532,
+                  0.2785,
+                  0.3707,
+                  0.5238,
+                  0.2793
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9492
+          },
+          {
+            "layer": 1,
+            "clock_mode": "ema",
+            "rank23_energy": 0.281,
+            "rank23_energy_slow": 0.2791,
+            "rank23_energy_fast": 0.2829,
+            "effective_rank": 2.0973,
+            "s2_over_s1": 0.5198,
+            "s3_over_s1": 0.3479,
+            "phi_deg_mean": 111.774,
+            "phi_deg_p50": 109.33,
+            "phi_deg_p90": 191.726,
+            "axis_cross_abs_sin": 0.4483,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.57073,
+            "holonomy_deg": {
+              "t16": 117.349,
+              "t64": 123.745,
+              "t256": 127.233,
+              "t1023": 126.053,
+              "final_tok": 126.053
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.251,
+                "effective_rank": 1.9555,
+                "s2_over_s1": 0.4731,
+                "s3_over_s1": 0.3306,
+                "phi_deg_mean": 107.139,
+                "axis_cross_abs_sin": 0.3853,
+                "quat_commutator_norm": 0.41848,
+                "holonomy_final_deg": 124.403,
+                "block_rank23_energy": [
+                  0.0571,
+                  0.0611,
+                  0.2197,
+                  0.3769,
+                  0.5402
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3071,
+                "effective_rank": 2.2038,
+                "s2_over_s1": 0.5351,
+                "s3_over_s1": 0.4059,
+                "phi_deg_mean": 104.915,
+                "axis_cross_abs_sin": 0.4739,
+                "quat_commutator_norm": 0.56104,
+                "holonomy_final_deg": 122.035,
+                "block_rank23_energy": [
+                  0.3443,
+                  0.5018,
+                  0.1391,
+                  0.1519,
+                  0.3987
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.3123,
+                "effective_rank": 2.1736,
+                "s2_over_s1": 0.5894,
+                "s3_over_s1": 0.3289,
+                "phi_deg_mean": 116.9,
+                "axis_cross_abs_sin": 0.4691,
+                "quat_commutator_norm": 0.65257,
+                "holonomy_final_deg": 128.873,
+                "block_rank23_energy": [
+                  0.2429,
+                  0.2139,
+                  0.2773,
+                  0.4013,
+                  0.4259
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.2535,
+                "effective_rank": 2.0564,
+                "s2_over_s1": 0.4815,
+                "s3_over_s1": 0.3262,
+                "phi_deg_mean": 118.142,
+                "axis_cross_abs_sin": 0.4648,
+                "quat_commutator_norm": 0.65084,
+                "holonomy_final_deg": 128.903,
+                "block_rank23_energy": [
+                  0.3212,
+                  0.2684,
+                  0.2063,
+                  0.2402,
+                  0.2315
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9459
+          },
+          {
+            "layer": 2,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2583,
+            "rank23_energy_slow": 0.2725,
+            "rank23_energy_fast": 0.2441,
+            "effective_rank": 2.0134,
+            "s2_over_s1": 0.492,
+            "s3_over_s1": 0.329,
+            "phi_deg_mean": 98.449,
+            "phi_deg_p50": 65.749,
+            "phi_deg_p90": 241.148,
+            "axis_cross_abs_sin": 0.4549,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.29681,
+            "holonomy_deg": {
+              "t16": 104.915,
+              "t64": 128.111,
+              "t256": 127.822,
+              "t1023": 126.401,
+              "final_tok": 126.401
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.2551,
+                "effective_rank": 2.0518,
+                "s2_over_s1": 0.4742,
+                "s3_over_s1": 0.3374,
+                "phi_deg_mean": 43.205,
+                "axis_cross_abs_sin": 0.4702,
+                "quat_commutator_norm": 0.10736,
+                "holonomy_final_deg": 123.188,
+                "block_rank23_energy": [
+                  0.3026,
+                  0.0976,
+                  0.3278,
+                  0.3398,
+                  0.2075
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2899,
+                "effective_rank": 2.1074,
+                "s2_over_s1": 0.5133,
+                "s3_over_s1": 0.4012,
+                "phi_deg_mean": 76.513,
+                "axis_cross_abs_sin": 0.4389,
+                "quat_commutator_norm": 0.28686,
+                "holonomy_final_deg": 126.044,
+                "block_rank23_energy": [
+                  0.1166,
+                  0.3981,
+                  0.5763,
+                  0.2671,
+                  0.0914
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.1984,
+                "effective_rank": 1.8071,
+                "s2_over_s1": 0.4188,
+                "s3_over_s1": 0.2614,
+                "phi_deg_mean": 225.966,
+                "axis_cross_abs_sin": 0.4086,
+                "quat_commutator_norm": 0.6307,
+                "holonomy_final_deg": 128.576,
+                "block_rank23_energy": [
+                  0.4204,
+                  0.1321,
+                  0.1815,
+                  0.1523,
+                  0.1059
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.2898,
+                "effective_rank": 2.0872,
+                "s2_over_s1": 0.5616,
+                "s3_over_s1": 0.3162,
+                "phi_deg_mean": 48.112,
+                "axis_cross_abs_sin": 0.5019,
+                "quat_commutator_norm": 0.16233,
+                "holonomy_final_deg": 127.795,
+                "block_rank23_energy": [
+                  0.5139,
+                  0.3142,
+                  0.2613,
+                  0.2175,
+                  0.1419
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9075
+          },
+          {
+            "layer": 3,
+            "clock_mode": "linear",
+            "rank23_energy": 0.3086,
+            "rank23_energy_slow": 0.2476,
+            "rank23_energy_fast": 0.3697,
+            "effective_rank": 2.1915,
+            "s2_over_s1": 0.5531,
+            "s3_over_s1": 0.3809,
+            "phi_deg_mean": 85.108,
+            "phi_deg_p50": 54.744,
+            "phi_deg_p90": 202.152,
+            "axis_cross_abs_sin": 0.4863,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.30207,
+            "holonomy_deg": {
+              "t16": 108.811,
+              "t64": 126.904,
+              "t256": 125.427,
+              "t1023": 126.734,
+              "final_tok": 126.734
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.2472,
+                "effective_rank": 1.9822,
+                "s2_over_s1": 0.4839,
+                "s3_over_s1": 0.2983,
+                "phi_deg_mean": 74.657,
+                "axis_cross_abs_sin": 0.4418,
+                "quat_commutator_norm": 0.25203,
+                "holonomy_final_deg": 124.984,
+                "block_rank23_energy": [
+                  0.4252,
+                  0.0792,
+                  0.2982,
+                  0.1627,
+                  0.2709
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2479,
+                "effective_rank": 2.0075,
+                "s2_over_s1": 0.466,
+                "s3_over_s1": 0.3381,
+                "phi_deg_mean": 180.553,
+                "axis_cross_abs_sin": 0.472,
+                "quat_commutator_norm": 0.69639,
+                "holonomy_final_deg": 128.881,
+                "block_rank23_energy": [
+                  0.3043,
+                  0.4796,
+                  0.1197,
+                  0.1433,
+                  0.1926
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.3778,
+                "effective_rank": 2.4153,
+                "s2_over_s1": 0.6302,
+                "s3_over_s1": 0.4703,
+                "phi_deg_mean": 46.093,
+                "axis_cross_abs_sin": 0.5254,
+                "quat_commutator_norm": 0.13901,
+                "holonomy_final_deg": 124.139,
+                "block_rank23_energy": [
+                  0.1084,
+                  0.4705,
+                  0.4716,
+                  0.38,
+                  0.4586
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3616,
+                "effective_rank": 2.3609,
+                "s2_over_s1": 0.6324,
+                "s3_over_s1": 0.4171,
+                "phi_deg_mean": 39.128,
+                "axis_cross_abs_sin": 0.5061,
+                "quat_commutator_norm": 0.12086,
+                "holonomy_final_deg": 128.933,
+                "block_rank23_energy": [
+                  0.5048,
+                  0.4031,
+                  0.3562,
+                  0.2608,
+                  0.2831
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.8385
+          },
+          {
+            "layer": 4,
+            "clock_mode": "linear",
+            "rank23_energy": 0.1887,
+            "rank23_energy_slow": 0.2163,
+            "rank23_energy_fast": 0.161,
+            "effective_rank": 1.7977,
+            "s2_over_s1": 0.3987,
+            "s3_over_s1": 0.2554,
+            "phi_deg_mean": 140.818,
+            "phi_deg_p50": 162.478,
+            "phi_deg_p90": 253.573,
+            "axis_cross_abs_sin": 0.4081,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.4309,
+            "holonomy_deg": {
+              "t16": 99.388,
+              "t64": 112.523,
+              "t256": 122.614,
+              "t1023": 125.326,
+              "final_tok": 125.326
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.2495,
+                "effective_rank": 2.0066,
+                "s2_over_s1": 0.4885,
+                "s3_over_s1": 0.3002,
+                "phi_deg_mean": 6.743,
+                "axis_cross_abs_sin": 0.467,
+                "quat_commutator_norm": 0.00495,
+                "holonomy_final_deg": 123.761,
+                "block_rank23_energy": [
+                  0.2334,
+                  0.3535,
+                  0.2571,
+                  0.2249,
+                  0.1787
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.1832,
+                "effective_rank": 1.8007,
+                "s2_over_s1": 0.3865,
+                "s3_over_s1": 0.2684,
+                "phi_deg_mean": 224.842,
+                "axis_cross_abs_sin": 0.3898,
+                "quat_commutator_norm": 0.6052,
+                "holonomy_final_deg": 125.402,
+                "block_rank23_energy": [
+                  0.2113,
+                  0.2544,
+                  0.1624,
+                  0.1771,
+                  0.1106
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.1827,
+                "effective_rank": 1.7765,
+                "s2_over_s1": 0.3823,
+                "s3_over_s1": 0.2563,
+                "phi_deg_mean": 147.899,
+                "axis_cross_abs_sin": 0.4394,
+                "quat_commutator_norm": 0.5294,
+                "holonomy_final_deg": 129.126,
+                "block_rank23_energy": [
+                  0.2008,
+                  0.1352,
+                  0.0592,
+                  0.1887,
+                  0.3295
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.1394,
+                "effective_rank": 1.6072,
+                "s2_over_s1": 0.3376,
+                "s3_over_s1": 0.1966,
+                "phi_deg_mean": 183.786,
+                "axis_cross_abs_sin": 0.3364,
+                "quat_commutator_norm": 0.58405,
+                "holonomy_final_deg": 123.016,
+                "block_rank23_energy": [
+                  0.175,
+                  0.2604,
+                  0.0417,
+                  0.074,
+                  0.1457
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9232
+          },
+          {
+            "layer": 5,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2229,
+            "rank23_energy_slow": 0.2042,
+            "rank23_energy_fast": 0.2416,
+            "effective_rank": 1.8839,
+            "s2_over_s1": 0.4475,
+            "s3_over_s1": 0.2686,
+            "phi_deg_mean": 69.069,
+            "phi_deg_p50": 34.064,
+            "phi_deg_p90": 186.025,
+            "axis_cross_abs_sin": 0.4251,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.27581,
+            "holonomy_deg": {
+              "t16": 79.927,
+              "t64": 101.36,
+              "t256": 117.279,
+              "t1023": 122.119,
+              "final_tok": 122.119
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.173,
+                "effective_rank": 1.5581,
+                "s2_over_s1": 0.4117,
+                "s3_over_s1": 0.1185,
+                "phi_deg_mean": 2.577,
+                "axis_cross_abs_sin": 0.2897,
+                "quat_commutator_norm": 0.00119,
+                "holonomy_final_deg": 109.029,
+                "block_rank23_energy": [
+                  0.0467,
+                  0.4201,
+                  0.2699,
+                  0.1053,
+                  0.0232
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2354,
+                "effective_rank": 2.0064,
+                "s2_over_s1": 0.439,
+                "s3_over_s1": 0.3385,
+                "phi_deg_mean": 128.687,
+                "axis_cross_abs_sin": 0.4807,
+                "quat_commutator_norm": 0.55847,
+                "holonomy_final_deg": 127.269,
+                "block_rank23_energy": [
+                  0.2678,
+                  0.1641,
+                  0.3334,
+                  0.2088,
+                  0.2028
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2051,
+                "effective_rank": 1.8736,
+                "s2_over_s1": 0.4029,
+                "s3_over_s1": 0.3061,
+                "phi_deg_mean": 128.313,
+                "axis_cross_abs_sin": 0.4449,
+                "quat_commutator_norm": 0.51812,
+                "holonomy_final_deg": 124.673,
+                "block_rank23_energy": [
+                  0.144,
+                  0.1897,
+                  0.1231,
+                  0.1563,
+                  0.4123
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.2781,
+                "effective_rank": 2.0977,
+                "s2_over_s1": 0.5364,
+                "s3_over_s1": 0.3114,
+                "phi_deg_mean": 16.7,
+                "axis_cross_abs_sin": 0.4853,
+                "quat_commutator_norm": 0.02544,
+                "holonomy_final_deg": 127.507,
+                "block_rank23_energy": [
+                  0.2367,
+                  0.3477,
+                  0.206,
+                  0.2347,
+                  0.3656
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9451
+          },
+          {
+            "layer": 6,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2438,
+            "rank23_energy_slow": 0.249,
+            "rank23_energy_fast": 0.2385,
+            "effective_rank": 1.9718,
+            "s2_over_s1": 0.4738,
+            "s3_over_s1": 0.302,
+            "phi_deg_mean": 36.266,
+            "phi_deg_p50": 23.397,
+            "phi_deg_p90": 87.585,
+            "axis_cross_abs_sin": 0.4376,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.09651,
+            "holonomy_deg": {
+              "t16": 79.604,
+              "t64": 109.258,
+              "t256": 118.751,
+              "t1023": 126.73,
+              "final_tok": 126.73
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.2211,
+                "effective_rank": 1.8254,
+                "s2_over_s1": 0.4586,
+                "s3_over_s1": 0.2414,
+                "phi_deg_mean": 9.062,
+                "axis_cross_abs_sin": 0.36,
+                "quat_commutator_norm": 0.00947,
+                "holonomy_final_deg": 125.145,
+                "block_rank23_energy": [
+                  0.3183,
+                  0.4644,
+                  0.0218,
+                  0.1431,
+                  0.1579
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2769,
+                "effective_rank": 2.1304,
+                "s2_over_s1": 0.5087,
+                "s3_over_s1": 0.3514,
+                "phi_deg_mean": 61.385,
+                "axis_cross_abs_sin": 0.4869,
+                "quat_commutator_norm": 0.17874,
+                "holonomy_final_deg": 126.312,
+                "block_rank23_energy": [
+                  0.323,
+                  0.1481,
+                  0.3968,
+                  0.2773,
+                  0.2389
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.1715,
+                "effective_rank": 1.7593,
+                "s2_over_s1": 0.3609,
+                "s3_over_s1": 0.2703,
+                "phi_deg_mean": 36.832,
+                "axis_cross_abs_sin": 0.4243,
+                "quat_commutator_norm": 0.08182,
+                "holonomy_final_deg": 127.942,
+                "block_rank23_energy": [
+                  0.1083,
+                  0.2206,
+                  0.2391,
+                  0.1707,
+                  0.1188
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3055,
+                "effective_rank": 2.1719,
+                "s2_over_s1": 0.5671,
+                "s3_over_s1": 0.3448,
+                "phi_deg_mean": 37.785,
+                "axis_cross_abs_sin": 0.4791,
+                "quat_commutator_norm": 0.116,
+                "holonomy_final_deg": 127.519,
+                "block_rank23_energy": [
+                  0.4302,
+                  0.2495,
+                  0.2481,
+                  0.2051,
+                  0.3948
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.7921
+          },
+          {
+            "layer": 7,
+            "clock_mode": "linear",
+            "rank23_energy": 0.26,
+            "rank23_energy_slow": 0.3104,
+            "rank23_energy_fast": 0.2096,
+            "effective_rank": 1.9883,
+            "s2_over_s1": 0.5112,
+            "s3_over_s1": 0.2887,
+            "phi_deg_mean": 50.433,
+            "phi_deg_p50": 26.492,
+            "phi_deg_p90": 135.032,
+            "axis_cross_abs_sin": 0.3575,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.16887,
+            "holonomy_deg": {
+              "t16": 90.226,
+              "t64": 113.068,
+              "t256": 121.673,
+              "t1023": 122.414,
+              "final_tok": 122.414
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.3353,
+                "effective_rank": 2.0715,
+                "s2_over_s1": 0.6806,
+                "s3_over_s1": 0.208,
+                "phi_deg_mean": 6.822,
+                "axis_cross_abs_sin": 0.2143,
+                "quat_commutator_norm": 0.00406,
+                "holonomy_final_deg": 112.389,
+                "block_rank23_energy": [
+                  0.4049,
+                  0.3049,
+                  0.2791,
+                  0.4509,
+                  0.2366
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2856,
+                "effective_rank": 2.1137,
+                "s2_over_s1": 0.5102,
+                "s3_over_s1": 0.3866,
+                "phi_deg_mean": 63.913,
+                "axis_cross_abs_sin": 0.4317,
+                "quat_commutator_norm": 0.1963,
+                "holonomy_final_deg": 125.832,
+                "block_rank23_energy": [
+                  0.2881,
+                  0.1443,
+                  0.0775,
+                  0.3751,
+                  0.5431
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.192,
+                "effective_rank": 1.7968,
+                "s2_over_s1": 0.4253,
+                "s3_over_s1": 0.2312,
+                "phi_deg_mean": 106.277,
+                "axis_cross_abs_sin": 0.3771,
+                "quat_commutator_norm": 0.42436,
+                "holonomy_final_deg": 127.12,
+                "block_rank23_energy": [
+                  0.2205,
+                  0.1955,
+                  0.161,
+                  0.1474,
+                  0.2355
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.2272,
+                "effective_rank": 1.9713,
+                "s2_over_s1": 0.4286,
+                "s3_over_s1": 0.329,
+                "phi_deg_mean": 24.718,
+                "axis_cross_abs_sin": 0.407,
+                "quat_commutator_norm": 0.05077,
+                "holonomy_final_deg": 124.313,
+                "block_rank23_energy": [
+                  0.1586,
+                  0.2959,
+                  0.1997,
+                  0.1784,
+                  0.3035
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.8472
+          },
+          {
+            "layer": 8,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2283,
+            "rank23_energy_slow": 0.1847,
+            "rank23_energy_fast": 0.2718,
+            "effective_rank": 1.9287,
+            "s2_over_s1": 0.4402,
+            "s3_over_s1": 0.2966,
+            "phi_deg_mean": 55.539,
+            "phi_deg_p50": 33.769,
+            "phi_deg_p90": 149.559,
+            "axis_cross_abs_sin": 0.3953,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.16818,
+            "holonomy_deg": {
+              "t16": 98.667,
+              "t64": 116.613,
+              "t256": 122.643,
+              "t1023": 126.224,
+              "final_tok": 126.224
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.1572,
+                "effective_rank": 1.6417,
+                "s2_over_s1": 0.3364,
+                "s3_over_s1": 0.2166,
+                "phi_deg_mean": 18.207,
+                "axis_cross_abs_sin": 0.2538,
+                "quat_commutator_norm": 0.01699,
+                "holonomy_final_deg": 125.847,
+                "block_rank23_energy": [
+                  0.0539,
+                  0.409,
+                  0.0573,
+                  0.2523,
+                  0.0135
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2123,
+                "effective_rank": 1.908,
+                "s2_over_s1": 0.4036,
+                "s3_over_s1": 0.3137,
+                "phi_deg_mean": 66.071,
+                "axis_cross_abs_sin": 0.4219,
+                "quat_commutator_norm": 0.1708,
+                "holonomy_final_deg": 124.994,
+                "block_rank23_energy": [
+                  0.0625,
+                  0.2013,
+                  0.3793,
+                  0.1975,
+                  0.2207
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2943,
+                "effective_rank": 2.1108,
+                "s2_over_s1": 0.5603,
+                "s3_over_s1": 0.3129,
+                "phi_deg_mean": 49.365,
+                "axis_cross_abs_sin": 0.45,
+                "quat_commutator_norm": 0.1124,
+                "holonomy_final_deg": 126.342,
+                "block_rank23_energy": [
+                  0.382,
+                  0.2911,
+                  0.3733,
+                  0.3357,
+                  0.0896
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.2493,
+                "effective_rank": 2.0541,
+                "s2_over_s1": 0.4604,
+                "s3_over_s1": 0.3433,
+                "phi_deg_mean": 88.513,
+                "axis_cross_abs_sin": 0.4554,
+                "quat_commutator_norm": 0.37252,
+                "holonomy_final_deg": 127.711,
+                "block_rank23_energy": [
+                  0.2118,
+                  0.2932,
+                  0.2576,
+                  0.2703,
+                  0.2137
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.895
+          },
+          {
+            "layer": 9,
+            "clock_mode": "linear",
+            "rank23_energy": 0.1899,
+            "rank23_energy_slow": 0.152,
+            "rank23_energy_fast": 0.2278,
+            "effective_rank": 1.7653,
+            "s2_over_s1": 0.3996,
+            "s3_over_s1": 0.2372,
+            "phi_deg_mean": 112.297,
+            "phi_deg_p50": 99.636,
+            "phi_deg_p90": 244.745,
+            "axis_cross_abs_sin": 0.3465,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.31682,
+            "holonomy_deg": {
+              "t16": 97.434,
+              "t64": 107.691,
+              "t256": 116.622,
+              "t1023": 121.656,
+              "final_tok": 121.656
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.1791,
+                "effective_rank": 1.6123,
+                "s2_over_s1": 0.4489,
+                "s3_over_s1": 0.0867,
+                "phi_deg_mean": 2.212,
+                "axis_cross_abs_sin": 0.2093,
+                "quat_commutator_norm": 0.00215,
+                "holonomy_final_deg": 103.088,
+                "block_rank23_energy": [
+                  0.0658,
+                  0.0855,
+                  0.2792,
+                  0.209,
+                  0.2562
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.1249,
+                "effective_rank": 1.5737,
+                "s2_over_s1": 0.2798,
+                "s3_over_s1": 0.2266,
+                "phi_deg_mean": 223.062,
+                "axis_cross_abs_sin": 0.3113,
+                "quat_commutator_norm": 0.49026,
+                "holonomy_final_deg": 127.567,
+                "block_rank23_energy": [
+                  0.1487,
+                  0.2099,
+                  0.0109,
+                  0.1242,
+                  0.131
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.1957,
+                "effective_rank": 1.8236,
+                "s2_over_s1": 0.3975,
+                "s3_over_s1": 0.2781,
+                "phi_deg_mean": 141.676,
+                "axis_cross_abs_sin": 0.4174,
+                "quat_commutator_norm": 0.44393,
+                "holonomy_final_deg": 130.08,
+                "block_rank23_energy": [
+                  0.2411,
+                  0.1434,
+                  0.0728,
+                  0.1042,
+                  0.4169
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.2599,
+                "effective_rank": 2.0518,
+                "s2_over_s1": 0.4724,
+                "s3_over_s1": 0.3574,
+                "phi_deg_mean": 82.236,
+                "axis_cross_abs_sin": 0.4479,
+                "quat_commutator_norm": 0.33095,
+                "holonomy_final_deg": 125.891,
+                "block_rank23_energy": [
+                  0.2553,
+                  0.4789,
+                  0.1064,
+                  0.1599,
+                  0.2991
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9105
+          },
+          {
+            "layer": 10,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2674,
+            "rank23_energy_slow": 0.2381,
+            "rank23_energy_fast": 0.2968,
+            "effective_rank": 2.0365,
+            "s2_over_s1": 0.4976,
+            "s3_over_s1": 0.3305,
+            "phi_deg_mean": 83.005,
+            "phi_deg_p50": 65.841,
+            "phi_deg_p90": 197.889,
+            "axis_cross_abs_sin": 0.4716,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.33163,
+            "holonomy_deg": {
+              "t16": 98.065,
+              "t64": 114.484,
+              "t256": 120.271,
+              "t1023": 129.22,
+              "final_tok": 129.22
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.1739,
+                "effective_rank": 1.6216,
+                "s2_over_s1": 0.4074,
+                "s3_over_s1": 0.1631,
+                "phi_deg_mean": 9.309,
+                "axis_cross_abs_sin": 0.4608,
+                "quat_commutator_norm": 0.00987,
+                "holonomy_final_deg": 128.639,
+                "block_rank23_energy": [
+                  0.1584,
+                  0.437,
+                  0.0234,
+                  0.0534,
+                  0.1973
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3023,
+                "effective_rank": 2.1806,
+                "s2_over_s1": 0.5371,
+                "s3_over_s1": 0.3825,
+                "phi_deg_mean": 34.687,
+                "axis_cross_abs_sin": 0.4701,
+                "quat_commutator_norm": 0.06121,
+                "holonomy_final_deg": 127.283,
+                "block_rank23_energy": [
+                  0.4591,
+                  0.1238,
+                  0.4146,
+                  0.1435,
+                  0.3703
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2705,
+                "effective_rank": 2.0702,
+                "s2_over_s1": 0.4828,
+                "s3_over_s1": 0.3729,
+                "phi_deg_mean": 174.925,
+                "axis_cross_abs_sin": 0.4244,
+                "quat_commutator_norm": 0.65165,
+                "holonomy_final_deg": 130.651,
+                "block_rank23_energy": [
+                  0.4823,
+                  0.441,
+                  0.2339,
+                  0.058,
+                  0.137
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3231,
+                "effective_rank": 2.2735,
+                "s2_over_s1": 0.5632,
+                "s3_over_s1": 0.4037,
+                "phi_deg_mean": 113.099,
+                "axis_cross_abs_sin": 0.5312,
+                "quat_commutator_norm": 0.60378,
+                "holonomy_final_deg": 130.306,
+                "block_rank23_energy": [
+                  0.3173,
+                  0.1459,
+                  0.3224,
+                  0.4295,
+                  0.4004
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.8451
+          },
+          {
+            "layer": 11,
+            "clock_mode": "linear",
+            "rank23_energy": 0.288,
+            "rank23_energy_slow": 0.2945,
+            "rank23_energy_fast": 0.2815,
+            "effective_rank": 2.1292,
+            "s2_over_s1": 0.517,
+            "s3_over_s1": 0.3722,
+            "phi_deg_mean": 113.861,
+            "phi_deg_p50": 105.931,
+            "phi_deg_p90": 213.826,
+            "axis_cross_abs_sin": 0.4861,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.42944,
+            "holonomy_deg": {
+              "t16": 120.274,
+              "t64": 128.396,
+              "t256": 126.635,
+              "t1023": 124.92,
+              "final_tok": 124.92
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.3264,
+                "effective_rank": 2.231,
+                "s2_over_s1": 0.5699,
+                "s3_over_s1": 0.4024,
+                "phi_deg_mean": 55.768,
+                "axis_cross_abs_sin": 0.5209,
+                "quat_commutator_norm": 0.15774,
+                "holonomy_final_deg": 127.647,
+                "block_rank23_energy": [
+                  0.1483,
+                  0.2135,
+                  0.3478,
+                  0.4193,
+                  0.5032
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2626,
+                "effective_rank": 2.0872,
+                "s2_over_s1": 0.4855,
+                "s3_over_s1": 0.3432,
+                "phi_deg_mean": 131.174,
+                "axis_cross_abs_sin": 0.4612,
+                "quat_commutator_norm": 0.52145,
+                "holonomy_final_deg": 124.678,
+                "block_rank23_energy": [
+                  0.2834,
+                  0.3249,
+                  0.2343,
+                  0.3146,
+                  0.1556
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.1802,
+                "effective_rank": 1.7753,
+                "s2_over_s1": 0.3841,
+                "s3_over_s1": 0.2556,
+                "phi_deg_mean": 171.182,
+                "axis_cross_abs_sin": 0.4395,
+                "quat_commutator_norm": 0.62075,
+                "holonomy_final_deg": 123.642,
+                "block_rank23_energy": [
+                  0.0862,
+                  0.0965,
+                  0.2441,
+                  0.314,
+                  0.1604
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3828,
+                "effective_rank": 2.4233,
+                "s2_over_s1": 0.6287,
+                "s3_over_s1": 0.4875,
+                "phi_deg_mean": 97.318,
+                "axis_cross_abs_sin": 0.5226,
+                "quat_commutator_norm": 0.41781,
+                "holonomy_final_deg": 123.713,
+                "block_rank23_energy": [
+                  0.1008,
+                  0.4021,
+                  0.474,
+                  0.4128,
+                  0.5243
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.8142
+          }
+        ]
+      },
+      "lambada": {
+        "dataset": "lambada",
+        "n_sequences": 64,
+        "total_tokens": 5266,
+        "min_seq_len": 62,
+        "max_seq_len": 115,
+        "global": {
+          "rank23_energy": 0.2838,
+          "effective_rank": 2.1106,
+          "s2_over_s1": 0.5184,
+          "s3_over_s1": 0.3521,
+          "phi_deg_mean": 100.678,
+          "phi_deg_p50_blkmean": 99.345,
+          "phi_deg_p90_blkmean": 153.242,
+          "axis_cross_abs_sin": 0.5776,
+          "quat_commutator_norm": 0.5185,
+          "holonomy_deg": {
+            "t16": 106.547,
+            "t64": 115.998,
+            "t256": null,
+            "t1023": null,
+            "final_tok": 117.238
+          },
+          "u1_cal_abs_cos": 0.9373,
+          "phi_deg_p50_exact": 93.347,
+          "phi_deg_p90_exact": 211.874,
+          "axis_cross_masked_frac": 0.0,
+          "rank23_block_quantiles_240": {
+            "min": 0.0089,
+            "p25": 0.1942,
+            "median": 0.2818,
+            "p75": 0.3704,
+            "max": 0.5802
+          },
+          "effective_rank_block_quantiles_240": {
+            "min": 1.0575,
+            "p25": 1.8189,
+            "median": 2.1385,
+            "p75": 2.4454,
+            "max": 2.9047
+          },
+          "phi_deg_mean_block_quantiles_240": {
+            "min": 1.8809,
+            "p25": 45.6629,
+            "median": 105.0188,
+            "p75": 145.1246,
+            "max": 299.9348
+          },
+          "holonomy_counts": {
+            "t16": 64,
+            "t64": 62,
+            "t256": 0,
+            "t1023": 0
+          }
+        },
+        "slow_heads_h0_h1": {
+          "rank23_energy": 0.2777,
+          "effective_rank": 2.0713,
+          "s2_over_s1": 0.512,
+          "s3_over_s1": 0.3388,
+          "phi_deg_mean": 87.565,
+          "phi_deg_p50_blkmean": 85.248,
+          "phi_deg_p90_blkmean": 138.214,
+          "axis_cross_abs_sin": 0.5461,
+          "quat_commutator_norm": 0.40875,
+          "holonomy_deg": {
+            "t16": 94.776,
+            "t64": 106.739,
+            "t256": null,
+            "t1023": null,
+            "final_tok": 108.508
+          },
+          "u1_cal_abs_cos": 0.9166
+        },
+        "fast_heads_h2_h3": {
+          "rank23_energy": 0.2898,
+          "effective_rank": 2.1499,
+          "s2_over_s1": 0.5247,
+          "s3_over_s1": 0.3654,
+          "phi_deg_mean": 113.792,
+          "phi_deg_p50_blkmean": 113.442,
+          "phi_deg_p90_blkmean": 168.27,
+          "axis_cross_abs_sin": 0.6091,
+          "quat_commutator_norm": 0.62825,
+          "holonomy_deg": {
+            "t16": 118.319,
+            "t64": 125.256,
+            "t256": null,
+            "t1023": null,
+            "final_tok": 125.969
+          },
+          "u1_cal_abs_cos": 0.958
+        },
+        "per_layer": [
+          {
+            "layer": 0,
+            "clock_mode": "ema",
+            "rank23_energy": 0.3005,
+            "rank23_energy_slow": 0.2799,
+            "rank23_energy_fast": 0.321,
+            "effective_rank": 2.212,
+            "s2_over_s1": 0.5221,
+            "s3_over_s1": 0.3963,
+            "phi_deg_mean": 131.391,
+            "phi_deg_p50": 128.426,
+            "phi_deg_p90": 211.497,
+            "axis_cross_abs_sin": 0.6869,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.86689,
+            "holonomy_deg": {
+              "t16": 126.572,
+              "t64": 125.64,
+              "t256": null,
+              "t1023": null,
+              "final_tok": 124.875
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.2347,
+                "effective_rank": 1.9697,
+                "s2_over_s1": 0.4725,
+                "s3_over_s1": 0.2839,
+                "phi_deg_mean": 134.032,
+                "axis_cross_abs_sin": 0.6522,
+                "quat_commutator_norm": 0.77784,
+                "holonomy_final_deg": 124.241,
+                "block_rank23_energy": [
+                  0.218,
+                  0.2603,
+                  0.2932,
+                  0.2495,
+                  0.1524
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3251,
+                "effective_rank": 2.3064,
+                "s2_over_s1": 0.5309,
+                "s3_over_s1": 0.4562,
+                "phi_deg_mean": 117.403,
+                "axis_cross_abs_sin": 0.701,
+                "quat_commutator_norm": 0.80395,
+                "holonomy_final_deg": 127.008,
+                "block_rank23_energy": [
+                  0.3578,
+                  0.2387,
+                  0.3294,
+                  0.4941,
+                  0.2056
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2579,
+                "effective_rank": 2.0533,
+                "s2_over_s1": 0.4807,
+                "s3_over_s1": 0.3356,
+                "phi_deg_mean": 152.769,
+                "axis_cross_abs_sin": 0.6718,
+                "quat_commutator_norm": 0.94091,
+                "holonomy_final_deg": 125.134,
+                "block_rank23_energy": [
+                  0.2774,
+                  0.314,
+                  0.3911,
+                  0.2021,
+                  0.1047
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3842,
+                "effective_rank": 2.5186,
+                "s2_over_s1": 0.6044,
+                "s3_over_s1": 0.5095,
+                "phi_deg_mean": 121.361,
+                "axis_cross_abs_sin": 0.7227,
+                "quat_commutator_norm": 0.94487,
+                "holonomy_final_deg": 123.116,
+                "block_rank23_energy": [
+                  0.4257,
+                  0.3288,
+                  0.3577,
+                  0.4154,
+                  0.3934
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.997
+          },
+          {
+            "layer": 1,
+            "clock_mode": "ema",
+            "rank23_energy": 0.282,
+            "rank23_energy_slow": 0.2807,
+            "rank23_energy_fast": 0.2833,
+            "effective_rank": 2.1142,
+            "s2_over_s1": 0.5089,
+            "s3_over_s1": 0.3635,
+            "phi_deg_mean": 143.063,
+            "phi_deg_p50": 145.439,
+            "phi_deg_p90": 210.601,
+            "axis_cross_abs_sin": 0.6056,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.87165,
+            "holonomy_deg": {
+              "t16": 128.961,
+              "t64": 128.324,
+              "t256": null,
+              "t1023": null,
+              "final_tok": 127.822
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.2378,
+                "effective_rank": 1.972,
+                "s2_over_s1": 0.4384,
+                "s3_over_s1": 0.3341,
+                "phi_deg_mean": 148.619,
+                "axis_cross_abs_sin": 0.5379,
+                "quat_commutator_norm": 0.72739,
+                "holonomy_final_deg": 127.845,
+                "block_rank23_energy": [
+                  0.0692,
+                  0.0828,
+                  0.2669,
+                  0.3481,
+                  0.4217
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3236,
+                "effective_rank": 2.2118,
+                "s2_over_s1": 0.5788,
+                "s3_over_s1": 0.3977,
+                "phi_deg_mean": 136.024,
+                "axis_cross_abs_sin": 0.6196,
+                "quat_commutator_norm": 0.80399,
+                "holonomy_final_deg": 126.746,
+                "block_rank23_energy": [
+                  0.2316,
+                  0.5092,
+                  0.1097,
+                  0.2706,
+                  0.4967
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2232,
+                "effective_rank": 1.9274,
+                "s2_over_s1": 0.4393,
+                "s3_over_s1": 0.2969,
+                "phi_deg_mean": 158.261,
+                "axis_cross_abs_sin": 0.5733,
+                "quat_commutator_norm": 0.95184,
+                "holonomy_final_deg": 126.546,
+                "block_rank23_energy": [
+                  0.1902,
+                  0.1833,
+                  0.1177,
+                  0.3295,
+                  0.2952
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3435,
+                "effective_rank": 2.3458,
+                "s2_over_s1": 0.5792,
+                "s3_over_s1": 0.4251,
+                "phi_deg_mean": 129.349,
+                "axis_cross_abs_sin": 0.6918,
+                "quat_commutator_norm": 1.00339,
+                "holonomy_final_deg": 130.151,
+                "block_rank23_energy": [
+                  0.4008,
+                  0.3017,
+                  0.3845,
+                  0.3468,
+                  0.2839
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9567
+          },
+          {
+            "layer": 2,
+            "clock_mode": "linear",
+            "rank23_energy": 0.316,
+            "rank23_energy_slow": 0.3469,
+            "rank23_energy_fast": 0.2852,
+            "effective_rank": 2.2457,
+            "s2_over_s1": 0.55,
+            "s3_over_s1": 0.4004,
+            "phi_deg_mean": 98.075,
+            "phi_deg_p50": 74.711,
+            "phi_deg_p90": 229.364,
+            "axis_cross_abs_sin": 0.6369,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.46057,
+            "holonomy_deg": {
+              "t16": 118.807,
+              "t64": 125.155,
+              "t256": null,
+              "t1023": null,
+              "final_tok": 127.108
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.3264,
+                "effective_rank": 2.3121,
+                "s2_over_s1": 0.5562,
+                "s3_over_s1": 0.4174,
+                "phi_deg_mean": 40.75,
+                "axis_cross_abs_sin": 0.6444,
+                "quat_commutator_norm": 0.13976,
+                "holonomy_final_deg": 128.293,
+                "block_rank23_energy": [
+                  0.3296,
+                  0.3651,
+                  0.3984,
+                  0.2638,
+                  0.2749
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3675,
+                "effective_rank": 2.4431,
+                "s2_over_s1": 0.5788,
+                "s3_over_s1": 0.5041,
+                "phi_deg_mean": 67.862,
+                "axis_cross_abs_sin": 0.6638,
+                "quat_commutator_norm": 0.32272,
+                "holonomy_final_deg": 129.145,
+                "block_rank23_energy": [
+                  0.4221,
+                  0.4223,
+                  0.474,
+                  0.36,
+                  0.159
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2226,
+                "effective_rank": 1.9589,
+                "s2_over_s1": 0.4251,
+                "s3_over_s1": 0.3226,
+                "phi_deg_mean": 210.907,
+                "axis_cross_abs_sin": 0.5714,
+                "quat_commutator_norm": 0.94164,
+                "holonomy_final_deg": 124.756,
+                "block_rank23_energy": [
+                  0.2768,
+                  0.2498,
+                  0.1789,
+                  0.2356,
+                  0.1719
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3477,
+                "effective_rank": 2.2685,
+                "s2_over_s1": 0.6398,
+                "s3_over_s1": 0.3575,
+                "phi_deg_mean": 72.781,
+                "axis_cross_abs_sin": 0.6678,
+                "quat_commutator_norm": 0.43816,
+                "holonomy_final_deg": 126.239,
+                "block_rank23_energy": [
+                  0.4798,
+                  0.3307,
+                  0.3947,
+                  0.3279,
+                  0.2053
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9855
+          },
+          {
+            "layer": 3,
+            "clock_mode": "linear",
+            "rank23_energy": 0.3334,
+            "rank23_energy_slow": 0.3057,
+            "rank23_energy_fast": 0.3611,
+            "effective_rank": 2.2701,
+            "s2_over_s1": 0.5849,
+            "s3_over_s1": 0.4077,
+            "phi_deg_mean": 89.289,
+            "phi_deg_p50": 68.917,
+            "phi_deg_p90": 200.412,
+            "axis_cross_abs_sin": 0.6542,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.45275,
+            "holonomy_deg": {
+              "t16": 120.69,
+              "t64": 125.478,
+              "t256": null,
+              "t1023": null,
+              "final_tok": 125.297
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.2832,
+                "effective_rank": 2.107,
+                "s2_over_s1": 0.5239,
+                "s3_over_s1": 0.3479,
+                "phi_deg_mean": 84.918,
+                "axis_cross_abs_sin": 0.6104,
+                "quat_commutator_norm": 0.37137,
+                "holonomy_final_deg": 124.124,
+                "block_rank23_energy": [
+                  0.446,
+                  0.0794,
+                  0.2003,
+                  0.2717,
+                  0.4184
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3282,
+                "effective_rank": 2.2734,
+                "s2_over_s1": 0.5594,
+                "s3_over_s1": 0.4366,
+                "phi_deg_mean": 159.301,
+                "axis_cross_abs_sin": 0.6411,
+                "quat_commutator_norm": 0.88876,
+                "holonomy_final_deg": 127.391,
+                "block_rank23_energy": [
+                  0.4166,
+                  0.5452,
+                  0.1988,
+                  0.2345,
+                  0.2457
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.3329,
+                "effective_rank": 2.2768,
+                "s2_over_s1": 0.574,
+                "s3_over_s1": 0.4233,
+                "phi_deg_mean": 59.305,
+                "axis_cross_abs_sin": 0.6853,
+                "quat_commutator_norm": 0.28414,
+                "holonomy_final_deg": 124.883,
+                "block_rank23_energy": [
+                  0.1825,
+                  0.1898,
+                  0.4492,
+                  0.4892,
+                  0.3538
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3893,
+                "effective_rank": 2.4232,
+                "s2_over_s1": 0.6821,
+                "s3_over_s1": 0.423,
+                "phi_deg_mean": 53.635,
+                "axis_cross_abs_sin": 0.6799,
+                "quat_commutator_norm": 0.26672,
+                "holonomy_final_deg": 124.788,
+                "block_rank23_energy": [
+                  0.4747,
+                  0.43,
+                  0.2524,
+                  0.4404,
+                  0.3491
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9375
+          },
+          {
+            "layer": 4,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2387,
+            "rank23_energy_slow": 0.2813,
+            "rank23_energy_fast": 0.1961,
+            "effective_rank": 1.9533,
+            "s2_over_s1": 0.4709,
+            "s3_over_s1": 0.2962,
+            "phi_deg_mean": 136.229,
+            "phi_deg_p50": 150.385,
+            "phi_deg_p90": 246.537,
+            "axis_cross_abs_sin": 0.5417,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.56792,
+            "holonomy_deg": {
+              "t16": 105.284,
+              "t64": 113.633,
+              "t256": null,
+              "t1023": null,
+              "final_tok": 115.644
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.3737,
+                "effective_rank": 2.3413,
+                "s2_over_s1": 0.6788,
+                "s3_over_s1": 0.3745,
+                "phi_deg_mean": 11.405,
+                "axis_cross_abs_sin": 0.6523,
+                "quat_commutator_norm": 0.01482,
+                "holonomy_final_deg": 80.541,
+                "block_rank23_energy": [
+                  0.3642,
+                  0.2091,
+                  0.3923,
+                  0.4508,
+                  0.452
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.1889,
+                "effective_rank": 1.8021,
+                "s2_over_s1": 0.3927,
+                "s3_over_s1": 0.2743,
+                "phi_deg_mean": 218.607,
+                "axis_cross_abs_sin": 0.4916,
+                "quat_commutator_norm": 0.75165,
+                "holonomy_final_deg": 126.193,
+                "block_rank23_energy": [
+                  0.162,
+                  0.3826,
+                  0.1339,
+                  0.173,
+                  0.0931
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2169,
+                "effective_rank": 1.907,
+                "s2_over_s1": 0.4346,
+                "s3_over_s1": 0.2832,
+                "phi_deg_mean": 148.601,
+                "axis_cross_abs_sin": 0.5435,
+                "quat_commutator_norm": 0.70698,
+                "holonomy_final_deg": 126.72,
+                "block_rank23_energy": [
+                  0.3027,
+                  0.3057,
+                  0.0798,
+                  0.1363,
+                  0.2599
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.1753,
+                "effective_rank": 1.763,
+                "s2_over_s1": 0.3776,
+                "s3_over_s1": 0.2529,
+                "phi_deg_mean": 166.305,
+                "axis_cross_abs_sin": 0.4792,
+                "quat_commutator_norm": 0.79823,
+                "holonomy_final_deg": 129.12,
+                "block_rank23_energy": [
+                  0.1739,
+                  0.2472,
+                  0.1553,
+                  0.0966,
+                  0.2037
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9742
+          },
+          {
+            "layer": 5,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2369,
+            "rank23_energy_slow": 0.2216,
+            "rank23_energy_fast": 0.2523,
+            "effective_rank": 1.9551,
+            "s2_over_s1": 0.4641,
+            "s3_over_s1": 0.291,
+            "phi_deg_mean": 82.181,
+            "phi_deg_p50": 54.945,
+            "phi_deg_p90": 204.508,
+            "axis_cross_abs_sin": 0.5746,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.42946,
+            "holonomy_deg": {
+              "t16": 86.685,
+              "t64": 100.268,
+              "t256": null,
+              "t1023": null,
+              "final_tok": 102.66
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.1722,
+                "effective_rank": 1.6183,
+                "s2_over_s1": 0.4161,
+                "s3_over_s1": 0.1457,
+                "phi_deg_mean": 2.8,
+                "axis_cross_abs_sin": 0.4294,
+                "quat_commutator_norm": 0.00074,
+                "holonomy_final_deg": 38.577,
+                "block_rank23_energy": [
+                  0.0938,
+                  0.2099,
+                  0.4103,
+                  0.1128,
+                  0.0341
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.271,
+                "effective_rank": 2.1178,
+                "s2_over_s1": 0.4756,
+                "s3_over_s1": 0.3761,
+                "phi_deg_mean": 148.711,
+                "axis_cross_abs_sin": 0.5874,
+                "quat_commutator_norm": 0.79823,
+                "holonomy_final_deg": 128.899,
+                "block_rank23_energy": [
+                  0.2797,
+                  0.0844,
+                  0.37,
+                  0.2492,
+                  0.3716
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2371,
+                "effective_rank": 2.0059,
+                "s2_over_s1": 0.4469,
+                "s3_over_s1": 0.3326,
+                "phi_deg_mean": 147.707,
+                "axis_cross_abs_sin": 0.6142,
+                "quat_commutator_norm": 0.83017,
+                "holonomy_final_deg": 126.775,
+                "block_rank23_energy": [
+                  0.2299,
+                  0.2334,
+                  0.1502,
+                  0.2032,
+                  0.3689
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.2674,
+                "effective_rank": 2.0785,
+                "s2_over_s1": 0.5178,
+                "s3_over_s1": 0.3094,
+                "phi_deg_mean": 29.507,
+                "axis_cross_abs_sin": 0.6675,
+                "quat_commutator_norm": 0.08872,
+                "holonomy_final_deg": 116.387,
+                "block_rank23_energy": [
+                  0.2509,
+                  0.2771,
+                  0.2205,
+                  0.2937,
+                  0.2948
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9276
+          },
+          {
+            "layer": 6,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2809,
+            "rank23_energy_slow": 0.2537,
+            "rank23_energy_fast": 0.3081,
+            "effective_rank": 2.0992,
+            "s2_over_s1": 0.5194,
+            "s3_over_s1": 0.3437,
+            "phi_deg_mean": 46.643,
+            "phi_deg_p50": 33.162,
+            "phi_deg_p90": 109.226,
+            "axis_cross_abs_sin": 0.5934,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.18912,
+            "holonomy_deg": {
+              "t16": 89.622,
+              "t64": 117.467,
+              "t256": null,
+              "t1023": null,
+              "final_tok": 118.841
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.2064,
+                "effective_rank": 1.7895,
+                "s2_over_s1": 0.4316,
+                "s3_over_s1": 0.2319,
+                "phi_deg_mean": 17.353,
+                "axis_cross_abs_sin": 0.4604,
+                "quat_commutator_norm": 0.01923,
+                "holonomy_final_deg": 96.385,
+                "block_rank23_energy": [
+                  0.2268,
+                  0.4466,
+                  0.0089,
+                  0.1704,
+                  0.1792
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3011,
+                "effective_rank": 2.1865,
+                "s2_over_s1": 0.5347,
+                "s3_over_s1": 0.3926,
+                "phi_deg_mean": 55.127,
+                "axis_cross_abs_sin": 0.6008,
+                "quat_commutator_norm": 0.2051,
+                "holonomy_final_deg": 125.247,
+                "block_rank23_energy": [
+                  0.2521,
+                  0.3751,
+                  0.1374,
+                  0.5079,
+                  0.2328
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2812,
+                "effective_rank": 2.1315,
+                "s2_over_s1": 0.5089,
+                "s3_over_s1": 0.3744,
+                "phi_deg_mean": 63.051,
+                "axis_cross_abs_sin": 0.6168,
+                "quat_commutator_norm": 0.28903,
+                "holonomy_final_deg": 124.612,
+                "block_rank23_energy": [
+                  0.1568,
+                  0.2305,
+                  0.5003,
+                  0.2605,
+                  0.258
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.335,
+                "effective_rank": 2.2894,
+                "s2_over_s1": 0.6024,
+                "s3_over_s1": 0.376,
+                "phi_deg_mean": 51.04,
+                "axis_cross_abs_sin": 0.6956,
+                "quat_commutator_norm": 0.24312,
+                "holonomy_final_deg": 129.12,
+                "block_rank23_energy": [
+                  0.2569,
+                  0.4238,
+                  0.391,
+                  0.3273,
+                  0.2762
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9282
+          },
+          {
+            "layer": 7,
+            "clock_mode": "linear",
+            "rank23_energy": 0.3051,
+            "rank23_energy_slow": 0.3171,
+            "rank23_energy_fast": 0.2932,
+            "effective_rank": 2.1106,
+            "s2_over_s1": 0.5732,
+            "s3_over_s1": 0.3157,
+            "phi_deg_mean": 64.455,
+            "phi_deg_p50": 36.772,
+            "phi_deg_p90": 170.062,
+            "axis_cross_abs_sin": 0.4912,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.29247,
+            "holonomy_deg": {
+              "t16": 90.561,
+              "t64": 108.177,
+              "t256": null,
+              "t1023": null,
+              "final_tok": 110.256
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.3466,
+                "effective_rank": 2.0683,
+                "s2_over_s1": 0.6996,
+                "s3_over_s1": 0.1981,
+                "phi_deg_mean": 4.713,
+                "axis_cross_abs_sin": 0.3018,
+                "quat_commutator_norm": 0.00156,
+                "holonomy_final_deg": 53.373,
+                "block_rank23_energy": [
+                  0.3438,
+                  0.4214,
+                  0.2071,
+                  0.4833,
+                  0.2776
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2875,
+                "effective_rank": 2.1249,
+                "s2_over_s1": 0.4861,
+                "s3_over_s1": 0.4082,
+                "phi_deg_mean": 81.322,
+                "axis_cross_abs_sin": 0.5469,
+                "quat_commutator_norm": 0.27651,
+                "holonomy_final_deg": 129.038,
+                "block_rank23_energy": [
+                  0.3601,
+                  0.0928,
+                  0.0471,
+                  0.422,
+                  0.5154
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.28,
+                "effective_rank": 2.0439,
+                "s2_over_s1": 0.5613,
+                "s3_over_s1": 0.2757,
+                "phi_deg_mean": 134.877,
+                "axis_cross_abs_sin": 0.555,
+                "quat_commutator_norm": 0.76583,
+                "holonomy_final_deg": 131.722,
+                "block_rank23_energy": [
+                  0.2345,
+                  0.432,
+                  0.1946,
+                  0.2014,
+                  0.3376
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3064,
+                "effective_rank": 2.2053,
+                "s2_over_s1": 0.5459,
+                "s3_over_s1": 0.3809,
+                "phi_deg_mean": 36.907,
+                "axis_cross_abs_sin": 0.5609,
+                "quat_commutator_norm": 0.12596,
+                "holonomy_final_deg": 126.893,
+                "block_rank23_energy": [
+                  0.3973,
+                  0.4511,
+                  0.2758,
+                  0.1109,
+                  0.2969
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9711
+          },
+          {
+            "layer": 8,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2361,
+            "rank23_energy_slow": 0.2081,
+            "rank23_energy_fast": 0.2641,
+            "effective_rank": 1.9629,
+            "s2_over_s1": 0.4496,
+            "s3_over_s1": 0.3088,
+            "phi_deg_mean": 62.776,
+            "phi_deg_p50": 33.671,
+            "phi_deg_p90": 170.014,
+            "axis_cross_abs_sin": 0.4923,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.28679,
+            "holonomy_deg": {
+              "t16": 87.915,
+              "t64": 107.762,
+              "t256": null,
+              "t1023": null,
+              "final_tok": 109.085
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.1253,
+                "effective_rank": 1.5394,
+                "s2_over_s1": 0.2961,
+                "s3_over_s1": 0.1855,
+                "phi_deg_mean": 15.674,
+                "axis_cross_abs_sin": 0.3405,
+                "quat_commutator_norm": 0.01333,
+                "holonomy_final_deg": 64.027,
+                "block_rank23_energy": [
+                  0.0318,
+                  0.1537,
+                  0.0867,
+                  0.3404,
+                  0.0137
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2909,
+                "effective_rank": 2.1321,
+                "s2_over_s1": 0.5252,
+                "s3_over_s1": 0.367,
+                "phi_deg_mean": 107.791,
+                "axis_cross_abs_sin": 0.5442,
+                "quat_commutator_norm": 0.46942,
+                "holonomy_final_deg": 129.589,
+                "block_rank23_energy": [
+                  0.0506,
+                  0.3404,
+                  0.3217,
+                  0.2283,
+                  0.5136
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2374,
+                "effective_rank": 1.9722,
+                "s2_over_s1": 0.4762,
+                "s3_over_s1": 0.2833,
+                "phi_deg_mean": 20.907,
+                "axis_cross_abs_sin": 0.4667,
+                "quat_commutator_norm": 0.04783,
+                "holonomy_final_deg": 114.766,
+                "block_rank23_energy": [
+                  0.1799,
+                  0.1928,
+                  0.3004,
+                  0.1749,
+                  0.339
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.2907,
+                "effective_rank": 2.2079,
+                "s2_over_s1": 0.5009,
+                "s3_over_s1": 0.3994,
+                "phi_deg_mean": 106.733,
+                "axis_cross_abs_sin": 0.6176,
+                "quat_commutator_norm": 0.61657,
+                "holonomy_final_deg": 127.959,
+                "block_rank23_energy": [
+                  0.2032,
+                  0.2997,
+                  0.3362,
+                  0.3599,
+                  0.2546
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9083
+          },
+          {
+            "layer": 9,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2659,
+            "rank23_energy_slow": 0.2255,
+            "rank23_energy_fast": 0.3062,
+            "effective_rank": 2.0261,
+            "s2_over_s1": 0.5081,
+            "s3_over_s1": 0.3059,
+            "phi_deg_mean": 119.472,
+            "phi_deg_p50": 125.87,
+            "phi_deg_p90": 233.721,
+            "axis_cross_abs_sin": 0.5,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.561,
+            "holonomy_deg": {
+              "t16": 100.298,
+              "t64": 105.505,
+              "t256": null,
+              "t1023": null,
+              "final_tok": 107.041
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.226,
+                "effective_rank": 1.7746,
+                "s2_over_s1": 0.5166,
+                "s3_over_s1": 0.1438,
+                "phi_deg_mean": 2.742,
+                "axis_cross_abs_sin": 0.3533,
+                "quat_commutator_norm": 0.00091,
+                "holonomy_final_deg": 42.03,
+                "block_rank23_energy": [
+                  0.0771,
+                  0.2969,
+                  0.1864,
+                  0.2084,
+                  0.3613
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.2251,
+                "effective_rank": 1.9163,
+                "s2_over_s1": 0.4198,
+                "s3_over_s1": 0.3178,
+                "phi_deg_mean": 207.842,
+                "axis_cross_abs_sin": 0.4679,
+                "quat_commutator_norm": 0.74243,
+                "holonomy_final_deg": 127.892,
+                "block_rank23_energy": [
+                  0.2968,
+                  0.4674,
+                  0.0219,
+                  0.1207,
+                  0.2186
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2805,
+                "effective_rank": 2.1319,
+                "s2_over_s1": 0.5087,
+                "s3_over_s1": 0.3625,
+                "phi_deg_mean": 162.194,
+                "axis_cross_abs_sin": 0.5419,
+                "quat_commutator_norm": 0.81519,
+                "holonomy_final_deg": 127.103,
+                "block_rank23_energy": [
+                  0.2868,
+                  0.3363,
+                  0.1044,
+                  0.233,
+                  0.442
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3319,
+                "effective_rank": 2.2816,
+                "s2_over_s1": 0.5872,
+                "s3_over_s1": 0.3997,
+                "phi_deg_mean": 105.111,
+                "axis_cross_abs_sin": 0.6366,
+                "quat_commutator_norm": 0.68547,
+                "holonomy_final_deg": 131.138,
+                "block_rank23_energy": [
+                  0.4023,
+                  0.4819,
+                  0.151,
+                  0.2833,
+                  0.3412
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.92
+          },
+          {
+            "layer": 10,
+            "clock_mode": "linear",
+            "rank23_energy": 0.2797,
+            "rank23_energy_slow": 0.2538,
+            "rank23_energy_fast": 0.3057,
+            "effective_rank": 2.113,
+            "s2_over_s1": 0.5014,
+            "s3_over_s1": 0.3669,
+            "phi_deg_mean": 88.514,
+            "phi_deg_p50": 82.736,
+            "phi_deg_p90": 191.367,
+            "axis_cross_abs_sin": 0.5659,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.47651,
+            "holonomy_deg": {
+              "t16": 97.138,
+              "t64": 108.05,
+              "t256": null,
+              "t1023": null,
+              "final_tok": 111.108
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.1896,
+                "effective_rank": 1.7544,
+                "s2_over_s1": 0.4035,
+                "s3_over_s1": 0.2326,
+                "phi_deg_mean": 4.85,
+                "axis_cross_abs_sin": 0.4733,
+                "quat_commutator_norm": 0.00273,
+                "holonomy_final_deg": 58.456,
+                "block_rank23_energy": [
+                  0.3454,
+                  0.0898,
+                  0.0447,
+                  0.1287,
+                  0.3393
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3181,
+                "effective_rank": 2.2503,
+                "s2_over_s1": 0.5468,
+                "s3_over_s1": 0.4127,
+                "phi_deg_mean": 82.089,
+                "axis_cross_abs_sin": 0.5642,
+                "quat_commutator_norm": 0.34299,
+                "holonomy_final_deg": 129.062,
+                "block_rank23_energy": [
+                  0.3169,
+                  0.2873,
+                  0.4821,
+                  0.0758,
+                  0.4282
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.3123,
+                "effective_rank": 2.2292,
+                "s2_over_s1": 0.5241,
+                "s3_over_s1": 0.4423,
+                "phi_deg_mean": 144.387,
+                "axis_cross_abs_sin": 0.5995,
+                "quat_commutator_norm": 0.77871,
+                "holonomy_final_deg": 130.582,
+                "block_rank23_energy": [
+                  0.3438,
+                  0.5604,
+                  0.2975,
+                  0.1041,
+                  0.2559
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.299,
+                "effective_rank": 2.2182,
+                "s2_over_s1": 0.5314,
+                "s3_over_s1": 0.3802,
+                "phi_deg_mean": 122.729,
+                "axis_cross_abs_sin": 0.6265,
+                "quat_commutator_norm": 0.7816,
+                "holonomy_final_deg": 126.331,
+                "block_rank23_energy": [
+                  0.3486,
+                  0.2073,
+                  0.3183,
+                  0.2525,
+                  0.3682
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.9233
+          },
+          {
+            "layer": 11,
+            "clock_mode": "linear",
+            "rank23_energy": 0.33,
+            "rank23_energy_slow": 0.3583,
+            "rank23_energy_fast": 0.3016,
+            "effective_rank": 2.2645,
+            "s2_over_s1": 0.5676,
+            "s3_over_s1": 0.429,
+            "phi_deg_mean": 146.05,
+            "phi_deg_p50": 150.329,
+            "phi_deg_p90": 230.216,
+            "axis_cross_abs_sin": 0.5889,
+            "axis_cross_masked_frac": 0.0,
+            "quat_commutator_norm": 0.76692,
+            "holonomy_deg": {
+              "t16": 126.037,
+              "t64": 126.513,
+              "t256": null,
+              "t1023": null,
+              "final_tok": 127.122
+            },
+            "per_head": [
+              {
+                "head_graded_idx": 0,
+                "head_model_idx": 8,
+                "role": "slow",
+                "rank23_energy": 0.3301,
+                "effective_rank": 2.2603,
+                "s2_over_s1": 0.5912,
+                "s3_over_s1": 0.3998,
+                "phi_deg_mean": 118.434,
+                "axis_cross_abs_sin": 0.6156,
+                "quat_commutator_norm": 0.62934,
+                "holonomy_final_deg": 129.306,
+                "block_rank23_energy": [
+                  0.303,
+                  0.5487,
+                  0.3644,
+                  0.2707,
+                  0.1635
+                ]
+              },
+              {
+                "head_graded_idx": 1,
+                "head_model_idx": 9,
+                "role": "slow",
+                "rank23_energy": 0.3866,
+                "effective_rank": 2.4388,
+                "s2_over_s1": 0.6344,
+                "s3_over_s1": 0.4937,
+                "phi_deg_mean": 133.189,
+                "axis_cross_abs_sin": 0.6076,
+                "quat_commutator_norm": 0.70532,
+                "holonomy_final_deg": 130.78,
+                "block_rank23_energy": [
+                  0.469,
+                  0.4058,
+                  0.4591,
+                  0.5196,
+                  0.0792
+                ]
+              },
+              {
+                "head_graded_idx": 2,
+                "head_model_idx": 10,
+                "role": "fast",
+                "rank23_energy": 0.2123,
+                "effective_rank": 1.8743,
+                "s2_over_s1": 0.4136,
+                "s3_over_s1": 0.3037,
+                "phi_deg_mean": 185.097,
+                "axis_cross_abs_sin": 0.4988,
+                "quat_commutator_norm": 0.78114,
+                "holonomy_final_deg": 123.642,
+                "block_rank23_energy": [
+                  0.07,
+                  0.1073,
+                  0.4278,
+                  0.3315,
+                  0.125
+                ]
+              },
+              {
+                "head_graded_idx": 3,
+                "head_model_idx": 11,
+                "role": "fast",
+                "rank23_energy": 0.3909,
+                "effective_rank": 2.4846,
+                "s2_over_s1": 0.6312,
+                "s3_over_s1": 0.519,
+                "phi_deg_mean": 147.481,
+                "axis_cross_abs_sin": 0.6338,
+                "quat_commutator_norm": 0.95187,
+                "holonomy_final_deg": 124.761,
+                "block_rank23_energy": [
+                  0.2804,
+                  0.4705,
+                  0.2841,
+                  0.3393,
+                  0.5802
+                ]
+              }
+            ],
+            "u1_cal_abs_cos": 0.8182
+          }
+        ]
+      }
+    },
+    "learned_parameters": [
+      {
+        "layer": 0,
+        "clock_mode": "ema",
+        "lambdas_all_12": [
+          0.0,
+          0.0,
+          0.0,
+          0.000712,
+          0.001564,
+          0.005288,
+          0.026692,
+          0.054099,
+          0.000401,
+          0.001278,
+          0.005254,
+          0.034885
+        ],
+        "lambdas_abelian_5": [
+          0.000712,
+          0.001564,
+          0.005288,
+          0.026692,
+          0.054099
+        ],
+        "lambdas_graded_4": [
+          0.000401,
+          0.001278,
+          0.005254,
+          0.034885
+        ],
+        "gammas": [
+          0.8684,
+          0.6878,
+          0.5094,
+          0.3986,
+          0.1576,
+          0.8476,
+          0.6311,
+          0.3989,
+          0.1422
+        ],
+        "kappas": [
+          0.8206,
+          0.7899,
+          0.7914,
+          0.8909,
+          1.0,
+          0.8145,
+          0.7858,
+          0.805,
+          0.805
+        ],
+        "u_proj_bias": null,
+        "eps_ab": [
+          0.0,
+          0.0,
+          0.0208,
+          0.346,
+          0.7894
+        ],
+        "eps_na": [
+          0.0,
+          0.0989,
+          0.4058,
+          0.7697
+        ],
+        "axis_proj_head_frob_4": [
+          3.034,
+          3.0189,
+          3.1073,
+          2.635
+        ],
+        "axis_proj_total_frob": 5.9091,
+        "axis_proj_block_frob_4x5": [
+          [
+            1.3511,
+            1.3265,
+            1.3344,
+            1.3887,
+            1.3825
+          ],
+          [
+            1.3201,
+            1.4145,
+            1.3586,
+            1.3228,
+            1.3323
+          ],
+          [
+            1.4201,
+            1.3138,
+            1.3421,
+            1.3919,
+            1.4744
+          ],
+          [
+            1.1639,
+            1.1832,
+            1.1684,
+            1.2248,
+            1.1504
+          ]
+        ]
+      },
+      {
+        "layer": 1,
+        "clock_mode": "ema",
+        "lambdas_all_12": [
+          0.0,
+          0.0,
+          0.0,
+          0.000839,
+          0.003274,
+          0.010934,
+          0.020782,
+          0.074365,
+          0.000597,
+          0.002467,
+          0.013252,
+          0.05783
+        ],
+        "lambdas_abelian_5": [
+          0.000839,
+          0.003274,
+          0.010934,
+          0.020782,
+          0.074365
+        ],
+        "lambdas_graded_4": [
+          0.000597,
+          0.002467,
+          0.013252,
+          0.05783
+        ],
+        "gammas": [
+          0.8708,
+          0.6941,
+          0.5036,
+          0.2933,
+          0.1433,
+          0.8465,
+          0.6284,
+          0.321,
+          0.1859
+        ],
+        "kappas": [
+          0.8027,
+          0.8032,
+          0.7852,
+          0.8281,
+          1.2054,
+          0.8096,
+          0.7868,
+          0.8327,
+          0.8441
+        ],
+        "u_proj_bias": null,
+        "eps_ab": [
+          0.0,
+          0.0,
+          0.0214,
+          0.3593,
+          0.81
+        ],
+        "eps_na": [
+          0.0,
+          0.097,
+          0.3385,
+          0.7448
+        ],
+        "axis_proj_head_frob_4": [
+          3.0869,
+          2.8943,
+          2.2847,
+          1.7044
+        ],
+        "axis_proj_total_frob": 5.102,
+        "axis_proj_block_frob_4x5": [
+          [
+            1.6031,
+            1.3926,
+            1.3586,
+            1.2675,
+            1.2518
+          ],
+          [
+            1.3974,
+            1.2108,
+            1.2512,
+            1.3883,
+            1.2105
+          ],
+          [
+            0.9763,
+            1.133,
+            0.9794,
+            0.9578,
+            1.0518
+          ],
+          [
+            0.813,
+            0.7746,
+            0.7858,
+            0.7034,
+            0.7292
+          ]
+        ]
+      },
+      {
+        "layer": 2,
+        "clock_mode": "linear",
+        "lambdas_all_12": [
+          0.0,
+          0.0,
+          0.0,
+          0.001336,
+          0.003666,
+          0.009546,
+          0.022723,
+          0.062426,
+          0.000597,
+          0.002383,
+          0.011671,
+          0.054333
+        ],
+        "lambdas_abelian_5": [
+          0.001336,
+          0.003666,
+          0.009546,
+          0.022723,
+          0.062426
+        ],
+        "lambdas_graded_4": [
+          0.000597,
+          0.002383,
+          0.011671,
+          0.054333
+        ],
+        "gammas": null,
+        "kappas": null,
+        "u_proj_bias": [
+          -3.5156,
+          -2.4531,
+          -0.7383,
+          0.7891,
+          1.9922,
+          -2.4844,
+          -0.5,
+          0.6367,
+          1.7578
+        ],
+        "eps_ab": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "eps_na": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "axis_proj_head_frob_4": [
+          2.9352,
+          2.9576,
+          2.8508,
+          2.0629
+        ],
+        "axis_proj_total_frob": 5.454,
+        "axis_proj_block_frob_4x5": [
+          [
+            1.2776,
+            1.3337,
+            1.3479,
+            1.3419,
+            1.2596
+          ],
+          [
+            1.2657,
+            1.2919,
+            1.3588,
+            1.3591,
+            1.3351
+          ],
+          [
+            1.1591,
+            1.2236,
+            1.2938,
+            1.3622,
+            1.3255
+          ],
+          [
+            0.8522,
+            0.8891,
+            1.042,
+            0.7995,
+            1.007
+          ]
+        ]
+      },
+      {
+        "layer": 3,
+        "clock_mode": "linear",
+        "lambdas_all_12": [
+          0.0,
+          0.0,
+          0.0,
+          0.001065,
+          0.002479,
+          0.0079,
+          0.024034,
+          0.060774,
+          0.000512,
+          0.002533,
+          0.012615,
+          0.056747
+        ],
+        "lambdas_abelian_5": [
+          0.001065,
+          0.002479,
+          0.0079,
+          0.024034,
+          0.060774
+        ],
+        "lambdas_graded_4": [
+          0.000512,
+          0.002533,
+          0.012615,
+          0.056747
+        ],
+        "gammas": null,
+        "kappas": null,
+        "u_proj_bias": [
+          -3.4531,
+          -2.5,
+          -0.75,
+          0.793,
+          2.0,
+          -2.4844,
+          -0.4707,
+          0.5664,
+          1.7188
+        ],
+        "eps_ab": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "eps_na": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "axis_proj_head_frob_4": [
+          3.0768,
+          2.9651,
+          2.5117,
+          2.0805
+        ],
+        "axis_proj_total_frob": 5.3755,
+        "axis_proj_block_frob_4x5": [
+          [
+            1.2855,
+            1.5648,
+            1.3745,
+            1.2718,
+            1.3634
+          ],
+          [
+            1.3849,
+            1.223,
+            1.3334,
+            1.3134,
+            1.3695
+          ],
+          [
+            0.8647,
+            1.1606,
+            1.0556,
+            1.2034,
+            1.2852
+          ],
+          [
+            0.8593,
+            0.9519,
+            0.928,
+            1.0382,
+            0.8632
+          ]
+        ]
+      },
+      {
+        "layer": 4,
+        "clock_mode": "linear",
+        "lambdas_all_12": [
+          0.0,
+          0.0,
+          0.0,
+          0.000909,
+          0.002929,
+          0.009963,
+          0.025133,
+          0.061193,
+          0.000722,
+          0.002724,
+          0.013127,
+          0.056596
+        ],
+        "lambdas_abelian_5": [
+          0.000909,
+          0.002929,
+          0.009963,
+          0.025133,
+          0.061193
+        ],
+        "lambdas_graded_4": [
+          0.000722,
+          0.002724,
+          0.013127,
+          0.056596
+        ],
+        "gammas": null,
+        "kappas": null,
+        "u_proj_bias": [
+          -3.4844,
+          -2.4688,
+          -0.8203,
+          0.793,
+          1.9688,
+          -2.5156,
+          -0.4375,
+          0.625,
+          1.7969
+        ],
+        "eps_ab": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "eps_na": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "axis_proj_head_frob_4": [
+          2.7674,
+          3.0922,
+          2.3841,
+          2.1781
+        ],
+        "axis_proj_total_frob": 5.2581,
+        "axis_proj_block_frob_4x5": [
+          [
+            1.286,
+            1.4157,
+            1.1408,
+            1.204,
+            1.1176
+          ],
+          [
+            1.3422,
+            1.2372,
+            1.318,
+            1.3364,
+            1.6451
+          ],
+          [
+            0.879,
+            0.9096,
+            1.4232,
+            1.0834,
+            0.9406
+          ],
+          [
+            0.9254,
+            1.0449,
+            0.9383,
+            1.0598,
+            0.8903
+          ]
+        ]
+      },
+      {
+        "layer": 5,
+        "clock_mode": "linear",
+        "lambdas_all_12": [
+          0.0,
+          0.0,
+          0.0,
+          0.001097,
+          0.003546,
+          0.008185,
+          0.024309,
+          0.068364,
+          0.00069,
+          0.002804,
+          0.011654,
+          0.066427
+        ],
+        "lambdas_abelian_5": [
+          0.001097,
+          0.003546,
+          0.008185,
+          0.024309,
+          0.068364
+        ],
+        "lambdas_graded_4": [
+          0.00069,
+          0.002804,
+          0.011654,
+          0.066427
+        ],
+        "gammas": null,
+        "kappas": null,
+        "u_proj_bias": [
+          -3.4844,
+          -2.4844,
+          -0.7734,
+          0.7695,
+          1.9375,
+          -2.5469,
+          -0.4844,
+          0.6016,
+          1.6953
+        ],
+        "eps_ab": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "eps_na": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "axis_proj_head_frob_4": [
+          3.0879,
+          3.0166,
+          2.7582,
+          2.2092
+        ],
+        "axis_proj_total_frob": 5.5788,
+        "axis_proj_block_frob_4x5": [
+          [
+            1.2309,
+            1.7498,
+            1.5065,
+            1.2049,
+            1.1123
+          ],
+          [
+            1.3175,
+            1.5266,
+            1.2745,
+            1.3945,
+            1.2102
+          ],
+          [
+            1.1203,
+            1.2268,
+            1.3774,
+            1.2339,
+            1.1948
+          ],
+          [
+            0.6499,
+            1.1287,
+            1.1402,
+            0.8417,
+            1.0844
+          ]
+        ]
+      },
+      {
+        "layer": 6,
+        "clock_mode": "linear",
+        "lambdas_all_12": [
+          0.0,
+          0.0,
+          0.0,
+          0.001199,
+          0.003583,
+          0.007831,
+          0.021791,
+          0.056841,
+          0.000692,
+          0.002839,
+          0.01226,
+          0.05377
+        ],
+        "lambdas_abelian_5": [
+          0.001199,
+          0.003583,
+          0.007831,
+          0.021791,
+          0.056841
+        ],
+        "lambdas_graded_4": [
+          0.000692,
+          0.002839,
+          0.01226,
+          0.05377
+        ],
+        "gammas": null,
+        "kappas": null,
+        "u_proj_bias": [
+          -3.5,
+          -2.5469,
+          -0.7812,
+          0.7891,
+          1.9609,
+          -2.5156,
+          -0.5078,
+          0.5703,
+          1.7344
+        ],
+        "eps_ab": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "eps_na": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "axis_proj_head_frob_4": [
+          2.9211,
+          2.9785,
+          2.4584,
+          2.2192
+        ],
+        "axis_proj_total_frob": 5.3267,
+        "axis_proj_block_frob_4x5": [
+          [
+            1.2342,
+            1.1676,
+            1.5657,
+            1.2497,
+            1.278
+          ],
+          [
+            1.2705,
+            1.4352,
+            1.3448,
+            1.2804,
+            1.3228
+          ],
+          [
+            1.2268,
+            1.0861,
+            1.0529,
+            0.9948,
+            1.1228
+          ],
+          [
+            0.9323,
+            1.0601,
+            0.8105,
+            1.1582,
+            0.966
+          ]
+        ]
+      },
+      {
+        "layer": 7,
+        "clock_mode": "linear",
+        "lambdas_all_12": [
+          0.0,
+          0.0,
+          0.0,
+          0.001106,
+          0.003151,
+          0.008849,
+          0.021167,
+          0.058592,
+          0.000731,
+          0.002913,
+          0.011985,
+          0.054284
+        ],
+        "lambdas_abelian_5": [
+          0.001106,
+          0.003151,
+          0.008849,
+          0.021167,
+          0.058592
+        ],
+        "lambdas_graded_4": [
+          0.000731,
+          0.002913,
+          0.011985,
+          0.054284
+        ],
+        "gammas": null,
+        "kappas": null,
+        "u_proj_bias": [
+          -3.5156,
+          -2.4688,
+          -0.8281,
+          0.793,
+          1.9688,
+          -2.5312,
+          -0.5,
+          0.5977,
+          1.7188
+        ],
+        "eps_ab": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "eps_na": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "axis_proj_head_frob_4": [
+          2.9927,
+          2.9956,
+          2.4278,
+          2.2298
+        ],
+        "axis_proj_total_frob": 5.3662,
+        "axis_proj_block_frob_4x5": [
+          [
+            1.4106,
+            1.5013,
+            1.0023,
+            1.1719,
+            1.5279
+          ],
+          [
+            1.2551,
+            1.3456,
+            1.6416,
+            1.2308,
+            1.174
+          ],
+          [
+            1.0303,
+            1.0081,
+            1.2379,
+            1.0933,
+            1.0435
+          ],
+          [
+            1.0012,
+            1.0361,
+            1.0248,
+            1.0437,
+            0.8699
+          ]
+        ]
+      },
+      {
+        "layer": 8,
+        "clock_mode": "linear",
+        "lambdas_all_12": [
+          0.0,
+          0.0,
+          0.0,
+          0.001193,
+          0.003388,
+          0.008271,
+          0.02332,
+          0.053281,
+          0.000704,
+          0.002843,
+          0.013814,
+          0.048472
+        ],
+        "lambdas_abelian_5": [
+          0.001193,
+          0.003388,
+          0.008271,
+          0.02332,
+          0.053281
+        ],
+        "lambdas_graded_4": [
+          0.000704,
+          0.002843,
+          0.013814,
+          0.048472
+        ],
+        "gammas": null,
+        "kappas": null,
+        "u_proj_bias": [
+          -3.5,
+          -2.5312,
+          -0.793,
+          0.7734,
+          1.9844,
+          -2.5156,
+          -0.5,
+          0.5352,
+          1.7734
+        ],
+        "eps_ab": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "eps_na": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "axis_proj_head_frob_4": [
+          2.5758,
+          3.0065,
+          2.1126,
+          2.6061
+        ],
+        "axis_proj_total_frob": 5.1893,
+        "axis_proj_block_frob_4x5": [
+          [
+            1.3226,
+            1.2175,
+            0.929,
+            1.1794,
+            1.0719
+          ],
+          [
+            1.4249,
+            1.3101,
+            1.3435,
+            1.3586,
+            1.2813
+          ],
+          [
+            0.9696,
+            1.1304,
+            1.0022,
+            0.7571,
+            0.8171
+          ],
+          [
+            1.1786,
+            1.1326,
+            1.2699,
+            1.1559,
+            1.082
+          ]
+        ]
+      },
+      {
+        "layer": 9,
+        "clock_mode": "linear",
+        "lambdas_all_12": [
+          0.0,
+          0.0,
+          0.0,
+          0.001278,
+          0.003451,
+          0.009723,
+          0.01926,
+          0.056714,
+          0.000642,
+          0.00282,
+          0.011654,
+          0.049358
+        ],
+        "lambdas_abelian_5": [
+          0.001278,
+          0.003451,
+          0.009723,
+          0.01926,
+          0.056714
+        ],
+        "lambdas_graded_4": [
+          0.000642,
+          0.00282,
+          0.011654,
+          0.049358
+        ],
+        "gammas": null,
+        "kappas": null,
+        "u_proj_bias": [
+          -3.5,
+          -2.5,
+          -0.8594,
+          0.7969,
+          1.9766,
+          -2.5469,
+          -0.459,
+          0.6016,
+          1.7578
+        ],
+        "eps_ab": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "eps_na": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "axis_proj_head_frob_4": [
+          2.9381,
+          3.3908,
+          2.8479,
+          2.3135
+        ],
+        "axis_proj_total_frob": 5.7959,
+        "axis_proj_block_frob_4x5": [
+          [
+            1.0456,
+            1.4161,
+            1.2925,
+            1.4507,
+            1.326
+          ],
+          [
+            1.2848,
+            1.2853,
+            2.1839,
+            1.3456,
+            1.2709
+          ],
+          [
+            1.3024,
+            1.1526,
+            1.2551,
+            1.3928,
+            1.253
+          ],
+          [
+            1.0077,
+            1.0568,
+            1.0964,
+            1.0023,
+            1.0066
+          ]
+        ]
+      },
+      {
+        "layer": 10,
+        "clock_mode": "linear",
+        "lambdas_all_12": [
+          0.0,
+          0.0,
+          0.0,
+          0.001067,
+          0.003103,
+          0.007491,
+          0.01861,
+          0.055622,
+          0.000697,
+          0.002756,
+          0.010577,
+          0.043244
+        ],
+        "lambdas_abelian_5": [
+          0.001067,
+          0.003103,
+          0.007491,
+          0.01861,
+          0.055622
+        ],
+        "lambdas_graded_4": [
+          0.000697,
+          0.002756,
+          0.010577,
+          0.043244
+        ],
+        "gammas": null,
+        "kappas": null,
+        "u_proj_bias": [
+          -3.4844,
+          -2.4844,
+          -0.8008,
+          0.7812,
+          1.9688,
+          -2.5469,
+          -0.5039,
+          0.6172,
+          1.7578
+        ],
+        "eps_ab": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "eps_na": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "axis_proj_head_frob_4": [
+          2.962,
+          3.0132,
+          2.763,
+          2.4339
+        ],
+        "axis_proj_total_frob": 5.6045,
+        "axis_proj_block_frob_4x5": [
+          [
+            1.3021,
+            1.2808,
+            1.369,
+            1.2714,
+            1.3951
+          ],
+          [
+            1.3603,
+            1.3113,
+            1.3037,
+            1.5353,
+            1.2054
+          ],
+          [
+            1.243,
+            1.1617,
+            1.2739,
+            1.2651,
+            1.2313
+          ],
+          [
+            1.079,
+            1.1785,
+            1.043,
+            1.0688,
+            1.068
+          ]
+        ]
+      },
+      {
+        "layer": 11,
+        "clock_mode": "linear",
+        "lambdas_all_12": [
+          0.0,
+          0.0,
+          0.0,
+          0.001083,
+          0.003346,
+          0.007979,
+          0.021055,
+          0.055799,
+          0.000653,
+          0.002672,
+          0.011269,
+          0.042939
+        ],
+        "lambdas_abelian_5": [
+          0.001083,
+          0.003346,
+          0.007979,
+          0.021055,
+          0.055799
+        ],
+        "lambdas_graded_4": [
+          0.000653,
+          0.002672,
+          0.011269,
+          0.042939
+        ],
+        "gammas": null,
+        "kappas": null,
+        "u_proj_bias": [
+          -3.5156,
+          -2.5156,
+          -0.8281,
+          0.7695,
+          1.9922,
+          -2.4531,
+          -0.4551,
+          0.6172,
+          1.7656
+        ],
+        "eps_ab": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "eps_na": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "axis_proj_head_frob_4": [
+          3.0137,
+          3.0147,
+          2.8543,
+          2.7972
+        ],
+        "axis_proj_total_frob": 5.8432,
+        "axis_proj_block_frob_4x5": [
+          [
+            1.3401,
+            1.4011,
+            1.2583,
+            1.2858,
+            1.4445
+          ],
+          [
+            1.2854,
+            1.3044,
+            1.2764,
+            1.3658,
+            1.4967
+          ],
+          [
+            1.257,
+            1.2743,
+            1.3769,
+            1.2227,
+            1.246
+          ],
+          [
+            1.2885,
+            1.2191,
+            1.2112,
+            1.2428,
+            1.2909
+          ]
+        ]
+      }
+    ],
+    "wall_sec": 10.23
+  },
+  "part_b_knockouts": {
+    "baseline": {
+      "so3_mode": "none",
+      "lam_vault": 0.0,
+      "fineweb_1_31M": {
+        "val_loss_nats": 3.4515,
+        "val_ppl": 31.549
+      },
+      "fineweb_full_5M": {
+        "nll_nats": 3.4559,
+        "ppl": 31.685,
+        "n_tokens": 4999168
+      },
+      "wikitext103": {
+        "nll_nats": 4.1008,
+        "ppl": 60.386,
+        "n_tokens": 285696
+      },
+      "lambada": {
+        "lambada_acc": 0.188,
+        "lambada_ppl": 134.515,
+        "lambada_n": 5153
+      },
+      "lambada_exact_b1": {
+        "lambada_acc": 0.1877,
+        "lambada_ppl": 134.473,
+        "lambada_n": 5153
+      },
+      "python_code": {
+        "code_all_nll": 3.2951,
+        "code_all_ppl": 26.981,
+        "code_first_tok_indent8_nll": 8.5945,
+        "code_first_tok_indent8_tokens": 41053,
+        "code_first_tok_indent12_nll": 9.888,
+        "code_first_tok_indent12_tokens": 17242,
+        "code_after_rep4_bpe_nll": 1.5807,
+        "code_after_rep4_bpe_tokens": 299731,
+        "code_after_rep8_bpe_nll": 1.454,
+        "code_after_rep8_bpe_tokens": 130484,
+        "code_total_tokens": 1843200
+      },
+      "doc16k_n64": {
+        "n_docs": 64,
+        "quarter_means_nats": [
+          3.4578,
+          3.5262,
+          3.6412,
+          3.5923
+        ],
+        "quarter_se_nats": [
+          0.0458,
+          0.043,
+          0.0475,
+          0.0516
+        ],
+        "q4_ppl": 36.32,
+        "all_mean_nats": 3.5544
+      },
+      "stream16k": {
+        "n_stream_seqs": 32,
+        "stream_quarter_means_nats": [
+          3.3945,
+          3.5366,
+          3.6413,
+          3.6031
+        ],
+        "n_single_doc_seqs": 9,
+        "single_doc_quarter_means_nats": [
+          3.4817,
+          3.5751,
+          3.6028,
+          3.5166
+        ]
+      },
+      "wall_sec": 76.44
+    },
+    "I1_zero_so3": {
+      "so3_mode": "zero",
+      "lam_vault": 0.0,
+      "fineweb_1_31M": {
+        "val_loss_nats": 4.8703,
+        "val_ppl": 130.362
+      },
+      "fineweb_full_5M": {
+        "nll_nats": 4.8772,
+        "ppl": 131.258,
+        "n_tokens": 4999168
+      },
+      "wikitext103": {
+        "nll_nats": 6.5326,
+        "ppl": 687.151,
+        "n_tokens": 285696
+      },
+      "lambada": {
+        "lambada_acc": 0.0021,
+        "lambada_ppl": 4624.476,
+        "lambada_n": 5153
+      },
+      "python_code": {
+        "code_all_nll": 5.6371,
+        "code_all_ppl": 280.655,
+        "code_first_tok_indent8_nll": 10.8285,
+        "code_first_tok_indent8_tokens": 41053,
+        "code_first_tok_indent12_nll": 11.0824,
+        "code_first_tok_indent12_tokens": 17242,
+        "code_after_rep4_bpe_nll": 2.5337,
+        "code_after_rep4_bpe_tokens": 299731,
+        "code_after_rep8_bpe_nll": 2.2617,
+        "code_after_rep8_bpe_tokens": 130484,
+        "code_total_tokens": 1843200
+      },
+      "doc16k_n64": {
+        "n_docs": 64,
+        "quarter_means_nats": [
+          5.2562,
+          5.5212,
+          5.5751,
+          5.5691
+        ],
+        "quarter_se_nats": [
+          0.0454,
+          0.043,
+          0.0514,
+          0.0459
+        ],
+        "q4_ppl": 262.2,
+        "all_mean_nats": 5.4804
+      },
+      "stream16k": {
+        "n_stream_seqs": 32,
+        "stream_quarter_means_nats": [
+          5.1724,
+          5.3832,
+          5.4328,
+          5.4163
+        ],
+        "n_single_doc_seqs": 9,
+        "single_doc_quarter_means_nats": [
+          5.4228,
+          5.6331,
+          5.6609,
+          5.5372
+        ]
+      },
+      "wall_sec": 19.95
+    },
+    "I2a_rank1_proj": {
+      "so3_mode": "rank1_proj",
+      "lam_vault": 0.0,
+      "fineweb_1_31M": {
+        "val_loss_nats": 3.5062,
+        "val_ppl": 33.32
+      },
+      "fineweb_full_5M": {
+        "nll_nats": 3.5106,
+        "ppl": 33.469,
+        "n_tokens": 4999168
+      },
+      "wikitext103": {
+        "nll_nats": 4.1749,
+        "ppl": 65.034,
+        "n_tokens": 285696
+      },
+      "lambada": {
+        "lambada_acc": 0.1762,
+        "lambada_ppl": 141.585,
+        "lambada_n": 5153
+      },
+      "python_code": {
+        "code_all_nll": 3.3338,
+        "code_all_ppl": 28.044,
+        "code_first_tok_indent8_nll": 8.6557,
+        "code_first_tok_indent8_tokens": 41053,
+        "code_first_tok_indent12_nll": 9.8234,
+        "code_first_tok_indent12_tokens": 17242,
+        "code_after_rep4_bpe_nll": 1.5804,
+        "code_after_rep4_bpe_tokens": 299731,
+        "code_after_rep8_bpe_nll": 1.4579,
+        "code_after_rep8_bpe_tokens": 130484,
+        "code_total_tokens": 1843200
+      },
+      "doc16k_n64": {
+        "n_docs": 64,
+        "quarter_means_nats": [
+          3.5193,
+          3.5997,
+          3.7074,
+          3.6614
+        ],
+        "quarter_se_nats": [
+          0.0458,
+          0.0429,
+          0.0476,
+          0.0508
+        ],
+        "q4_ppl": 38.92,
+        "all_mean_nats": 3.6219
+      },
+      "stream16k": {
+        "n_stream_seqs": 32,
+        "stream_quarter_means_nats": [
+          3.4547,
+          3.61,
+          3.7073,
+          3.6714
+        ],
+        "n_single_doc_seqs": 9,
+        "single_doc_quarter_means_nats": [
+          3.5491,
+          3.6519,
+          3.6759,
+          3.5851
+        ]
+      },
+      "wall_sec": 25.49
+    },
+    "I2b_rank1_normpres": {
+      "so3_mode": "rank1_normpres",
+      "lam_vault": 0.0,
+      "fineweb_1_31M": {
+        "val_loss_nats": 3.5148,
+        "val_ppl": 33.608
+      },
+      "fineweb_full_5M": {
+        "nll_nats": 3.5194,
+        "ppl": 33.763,
+        "n_tokens": 4999168
+      },
+      "wikitext103": {
+        "nll_nats": 4.1868,
+        "ppl": 65.814,
+        "n_tokens": 285696
+      },
+      "lambada": {
+        "lambada_acc": 0.1727,
+        "lambada_ppl": 147.539,
+        "lambada_n": 5153
+      },
+      "python_code": {
+        "code_all_nll": 3.3243,
+        "code_all_ppl": 27.779,
+        "code_first_tok_indent8_nll": 8.6196,
+        "code_first_tok_indent8_tokens": 41053,
+        "code_first_tok_indent12_nll": 9.8384,
+        "code_first_tok_indent12_tokens": 17242,
+        "code_after_rep4_bpe_nll": 1.5892,
+        "code_after_rep4_bpe_tokens": 299731,
+        "code_after_rep8_bpe_nll": 1.4569,
+        "code_after_rep8_bpe_tokens": 130484,
+        "code_total_tokens": 1843200
+      },
+      "doc16k_n64": {
+        "n_docs": 64,
+        "quarter_means_nats": [
+          3.5262,
+          3.6093,
+          3.717,
+          3.6724
+        ],
+        "quarter_se_nats": [
+          0.0458,
+          0.043,
+          0.0476,
+          0.0508
+        ],
+        "q4_ppl": 39.35,
+        "all_mean_nats": 3.6312
+      },
+      "stream16k": {
+        "n_stream_seqs": 32,
+        "stream_quarter_means_nats": [
+          3.4633,
+          3.6225,
+          3.7203,
+          3.6841
+        ],
+        "n_single_doc_seqs": 9,
+        "single_doc_quarter_means_nats": [
+          3.5593,
+          3.6625,
+          3.6857,
+          3.5968
+        ]
+      },
+      "wall_sec": 26.06
+    },
+    "I3_vault_decay_5e4": {
+      "so3_mode": "none",
+      "lam_vault": 0.0005,
+      "fineweb_1_31M": {
+        "val_loss_nats": 3.4517,
+        "val_ppl": 31.553
+      },
+      "fineweb_full_5M": {
+        "nll_nats": 3.4561,
+        "ppl": 31.693,
+        "n_tokens": 4999168
+      },
+      "wikitext103": {
+        "nll_nats": 4.1024,
+        "ppl": 60.487,
+        "n_tokens": 285696
+      },
+      "lambada": {
+        "lambada_acc": 0.1877,
+        "lambada_ppl": 134.487,
+        "lambada_n": 5153
+      },
+      "python_code": {
+        "code_all_nll": 3.296,
+        "code_all_ppl": 27.006,
+        "code_first_tok_indent8_nll": 8.5876,
+        "code_first_tok_indent8_tokens": 41053,
+        "code_first_tok_indent12_nll": 9.8901,
+        "code_first_tok_indent12_tokens": 17242,
+        "code_after_rep4_bpe_nll": 1.5831,
+        "code_after_rep4_bpe_tokens": 299731,
+        "code_after_rep8_bpe_nll": 1.4543,
+        "code_after_rep8_bpe_tokens": 130484,
+        "code_total_tokens": 1843200
+      },
+      "doc16k_n64": {
+        "n_docs": 64,
+        "quarter_means_nats": [
+          3.4568,
+          3.5064,
+          3.6063,
+          3.5419
+        ],
+        "quarter_se_nats": [
+          0.0459,
+          0.0433,
+          0.0478,
+          0.0525
+        ],
+        "q4_ppl": 34.53,
+        "all_mean_nats": 3.5278
+      },
+      "stream16k": {
+        "n_stream_seqs": 32,
+        "stream_quarter_means_nats": [
+          3.3899,
+          3.4998,
+          3.5764,
+          3.5127
+        ],
+        "n_single_doc_seqs": 9,
+        "single_doc_quarter_means_nats": [
+          3.4801,
+          3.5514,
+          3.5565,
+          3.4637
+        ]
+      },
+      "wall_sec": 23.01
+    },
+    "I3_vault_decay_2e4": {
+      "so3_mode": "none",
+      "lam_vault": 0.0002,
+      "fineweb_1_31M": {
+        "val_loss_nats": 3.4515,
+        "val_ppl": 31.548
+      },
+      "fineweb_full_5M": {
+        "nll_nats": 3.4559,
+        "ppl": 31.687,
+        "n_tokens": 4999168
+      },
+      "wikitext103": {
+        "nll_nats": 4.1014,
+        "ppl": 60.424,
+        "n_tokens": 285696
+      },
+      "lambada": {
+        "lambada_acc": 0.1875,
+        "lambada_ppl": 134.505,
+        "lambada_n": 5153
+      },
+      "python_code": {
+        "code_all_nll": 3.2955,
+        "code_all_ppl": 26.991,
+        "code_first_tok_indent8_nll": 8.5916,
+        "code_first_tok_indent8_tokens": 41053,
+        "code_first_tok_indent12_nll": 9.8886,
+        "code_first_tok_indent12_tokens": 17242,
+        "code_after_rep4_bpe_nll": 1.5817,
+        "code_after_rep4_bpe_tokens": 299731,
+        "code_after_rep8_bpe_nll": 1.4541,
+        "code_after_rep8_bpe_tokens": 130484,
+        "code_total_tokens": 1843200
+      },
+      "doc16k_n64": {
+        "n_docs": 64,
+        "quarter_means_nats": [
+          3.4571,
+          3.5155,
+          3.6205,
+          3.5603
+        ],
+        "quarter_se_nats": [
+          0.0459,
+          0.0432,
+          0.0477,
+          0.0524
+        ],
+        "q4_ppl": 35.17,
+        "all_mean_nats": 3.5383
+      },
+      "stream16k": {
+        "n_stream_seqs": 32,
+        "stream_quarter_means_nats": [
+          3.3924,
+          3.5194,
+          3.6076,
+          3.5527
+        ],
+        "n_single_doc_seqs": 9,
+        "single_doc_quarter_means_nats": [
+          3.4808,
+          3.5626,
+          3.5753,
+          3.483
+        ]
+      },
+      "wall_sec": 23.07
+    },
+    "I1_plus_I3_5e4": {
+      "so3_mode": "zero",
+      "lam_vault": 0.0005,
+      "doc16k_n64": {
+        "n_docs": 64,
+        "quarter_means_nats": [
+          5.2535,
+          5.5182,
+          5.5711,
+          5.5585
+        ],
+        "quarter_se_nats": [
+          0.0454,
+          0.043,
+          0.0513,
+          0.0462
+        ],
+        "q4_ppl": 259.43,
+        "all_mean_nats": 5.4753
+      },
+      "stream16k": {
+        "n_stream_seqs": 32,
+        "stream_quarter_means_nats": [
+          5.1687,
+          5.3738,
+          5.4176,
+          5.3982
+        ],
+        "n_single_doc_seqs": 9,
+        "single_doc_quarter_means_nats": [
+          5.42,
+          5.6294,
+          5.6543,
+          5.5215
+        ]
+      },
+      "wall_sec": 4.23
+    },
+    "I1_plus_I3_2e4": {
+      "so3_mode": "zero",
+      "lam_vault": 0.0002,
+      "doc16k_n64": {
+        "n_docs": 64,
+        "quarter_means_nats": [
+          5.2551,
+          5.52,
+          5.5735,
+          5.5641
+        ],
+        "quarter_se_nats": [
+          0.0454,
+          0.043,
+          0.0513,
+          0.046
+        ],
+        "q4_ppl": 260.89,
+        "all_mean_nats": 5.4782
+      },
+      "stream16k": {
+        "n_stream_seqs": 32,
+        "stream_quarter_means_nats": [
+          5.1708,
+          5.3793,
+          5.4258,
+          5.4073
+        ],
+        "n_single_doc_seqs": 9,
+        "single_doc_quarter_means_nats": [
+          5.4216,
+          5.6314,
+          5.6577,
+          5.5291
+        ]
+      },
+      "wall_sec": 4.21
+    },
+    "wall_sec": 202.47
+  },
+  "part_c_frozen_kv_vault_decay": {
+    "baseline": {
+      "T1024_prose_overwritten_acc": 0.9766,
+      "T1024_prose_overwritten_stale_err": 0.0234,
+      "T1024_prose_untouched_acc": 1.0,
+      "T1024_boilerplate_overwritten_acc": 0.9922,
+      "T1024_boilerplate_overwritten_stale_err": 0.0078,
+      "T1024_boilerplate_untouched_acc": 1.0,
+      "T16384_prose_overwritten_acc": 0.5,
+      "T16384_prose_overwritten_stale_err": 0.4766,
+      "T16384_prose_untouched_acc": 0.9922,
+      "T16384_boilerplate_overwritten_acc": 0.5312,
+      "T16384_boilerplate_overwritten_stale_err": 0.4297,
+      "T16384_boilerplate_untouched_acc": 0.9844,
+      "frozen_clock_gauge_params": 1064694,
+      "trainable_backbone_params": 122518272
+    },
+    "posthoc_I3_lam5e4": {
+      "T1024_prose_overwritten_acc": 0.9766,
+      "T1024_prose_overwritten_stale_err": 0.0234,
+      "T1024_prose_untouched_acc": 1.0,
+      "T1024_boilerplate_overwritten_acc": 0.9922,
+      "T1024_boilerplate_overwritten_stale_err": 0.0078,
+      "T1024_boilerplate_untouched_acc": 1.0,
+      "T16384_prose_overwritten_acc": 0.7734,
+      "T16384_prose_overwritten_stale_err": 0.2109,
+      "T16384_prose_untouched_acc": 0.8359,
+      "T16384_boilerplate_overwritten_acc": 0.7656,
+      "T16384_boilerplate_overwritten_stale_err": 0.2266,
+      "T16384_boilerplate_untouched_acc": 0.8828,
+      "lam_vault": 0.0005,
+      "wall_sec": 22.07
+    },
+    "posthoc_I3_lam2e4": {
+      "T1024_prose_overwritten_acc": 0.9766,
+      "T1024_prose_overwritten_stale_err": 0.0234,
+      "T1024_prose_untouched_acc": 1.0,
+      "T1024_boilerplate_overwritten_acc": 0.9922,
+      "T1024_boilerplate_overwritten_stale_err": 0.0078,
+      "T1024_boilerplate_untouched_acc": 1.0,
+      "T16384_prose_overwritten_acc": 0.625,
+      "T16384_prose_overwritten_stale_err": 0.3594,
+      "T16384_prose_untouched_acc": 0.9531,
+      "T16384_boilerplate_overwritten_acc": 0.6172,
+      "T16384_boilerplate_overwritten_stale_err": 0.3516,
+      "T16384_boilerplate_untouched_acc": 0.9609,
+      "lam_vault": 0.0002,
+      "wall_sec": 22.11
+    },
+    "probe_with_I3_lam5e4": {
+      "T1024_prose_overwritten_acc": 1.0,
+      "T1024_prose_overwritten_stale_err": 0.0,
+      "T1024_prose_untouched_acc": 1.0,
+      "T1024_boilerplate_overwritten_acc": 1.0,
+      "T1024_boilerplate_overwritten_stale_err": 0.0,
+      "T1024_boilerplate_untouched_acc": 1.0,
+      "T16384_prose_overwritten_acc": 0.9297,
+      "T16384_prose_overwritten_stale_err": 0.0625,
+      "T16384_prose_untouched_acc": 0.8047,
+      "T16384_boilerplate_overwritten_acc": 0.8906,
+      "T16384_boilerplate_overwritten_stale_err": 0.1094,
+      "T16384_boilerplate_untouched_acc": 0.8281,
+      "frozen_clock_gauge_params": 1064694,
+      "trainable_backbone_params": 122518272,
+      "lam_vault_active_during_probe": 0.0005,
+      "wall_sec": 83.06
+    },
+    "wall_sec": 211.51
+  }
+}

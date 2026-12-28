@@ -116,25 +116,25 @@ def make_fig1() -> None:
     _arrow(ax1, 0.555, 0.82, 0.605, 0.82)
 
     # Write-once Q, K, V transforms
-    _box(ax1, 0.015, 0.39, 0.26, 0.22, "Query Frame\n$\\tilde{q}_t = T_{G_t^*} q_t$\n+ 4-ch Dekker $z_t$", "#E0F2FE", ec=C_TWIN, fs=7.3)
-    _box(ax1, 0.325, 0.39, 0.31, 0.22, "Write-Once KV Cache\n$\\tilde{k}_s = T_{G_s^*} k_s$ (FP8+4 BF16)\n$\\tilde{v}_s = T_{G_s^*} v_s$ (FP8)", "#FEF3C7", ec=C_VAULT, fs=7.1, bold=True)
-    _box(ax1, 0.685, 0.39, 0.30, 0.22, "Unmodified FA3\n$\\langle \\tilde{q}_t, \\tilde{k}_s \\rangle = \\langle q_t, T_{G_t G_s^*} k_s \\rangle$\n$O(T)$ mem, zero mask", "#F8FAFC", ec="#0F172A", lw=1.3, fs=7.0, bold=True)
+    _box(ax1, 0.015, 0.39, 0.255, 0.22, "Query Frame\n$\\tilde{q}_t = T_{G_t^*} q_t$\n+ 4-ch Dekker $z_t$", "#E0F2FE", ec=C_TWIN, fs=7.2)
+    _box(ax1, 0.315, 0.39, 0.305, 0.22, "Write-Once KV Cache\n$\\tilde{k}_s = T_{G_s^*} k_s$ (FP8+4 BF16)\n$\\tilde{v}_s = T_{G_s^*} v_s$ (FP8)", "#FEF3C7", ec=C_VAULT, fs=7.0, bold=True)
+    _box(ax1, 0.665, 0.39, 0.265, 0.22, "Unmodified FA3\n$\\langle \\tilde{q}_t, \\tilde{k}_s \\rangle = \\langle q_t, T_{G_t G_s^*} k_s \\rangle$\n$O(T)$ mem, zero mask", "#F8FAFC", ec="#0F172A", lw=1.3, fs=6.7, bold=True)
 
     _arrow(ax1, 0.79, 0.72, 0.145, 0.61, color=C_SO3, rad=-0.06)
-    _arrow(ax1, 0.79, 0.72, 0.48, 0.61, color=C_SO3)
-    _arrow(ax1, 0.275, 0.50, 0.325, 0.50, color="#64748B")
-    _arrow(ax1, 0.635, 0.50, 0.685, 0.50)
+    _arrow(ax1, 0.79, 0.72, 0.47, 0.61, color=C_SO3)
+    _arrow(ax1, 0.270, 0.50, 0.315, 0.50, color="#64748B")
+    _arrow(ax1, 0.620, 0.50, 0.665, 0.50)
 
-    # Output un-rotation
+    # Output un-rotation (route right G_t arrow cleanly in right gutter x=0.968 -> 0.945!)
     _box(
-        ax1, 0.05, 0.04, 0.90, 0.24,
+        ax1, 0.04, 0.04, 0.91, 0.24,
         "Covariant Value Un-Rotation (Output Frame)\n"
         "$y_t = T_{G_t}(\\sum_{s \\leq t} \\alpha_{ts} T_{G_s^*} v_s) = \\sum_{s \\leq t} \\alpha_{ts} T_{G_t G_s^*} v_s$\n"
         "Exact $O(T)$ Lie-Algebra Backward ($<4.0{\\times}10^{-6}$ rel err vs. fp64 @ 64k)",
-        "#ECFDF5", ec=C_SO3, lw=1.2, fs=7.2
+        "#ECFDF5", ec=C_SO3, lw=1.2, fs=7.1
     )
-    _arrow(ax1, 0.835, 0.39, 0.72, 0.28, color=C_SO3)
-    _arrow(ax1, 0.955, 0.72, 0.92, 0.28, color=C_SO3, rad=-0.16)
+    _arrow(ax1, 0.795, 0.39, 0.71, 0.28, color=C_SO3)
+    _arrow(ax1, 0.962, 0.72, 0.942, 0.28, color=C_SO3, rad=-0.06)
 
     # Panel B: CTA-Uniform Role Partition (124M Layout C & 1.17B 16:4 GQA)
     ax2.set_xlim(0, 1.0)
@@ -283,7 +283,7 @@ def make_fig2() -> None:
                 yerr=yerr_all, capsize=2, error_kw={"lw": 0.8}, label=label,
             )
 
-    ax1.axvline(4.5, color="#475569", ls=":", lw=1.1)
+    ax1.plot([4.5, 4.5], [0.0, 1.15], color="#475569", ls=":", lw=1.1)
     ax1.text(2.0, 1.11, "Rotational Groups $\\subset SO(3)$ + MQAR ($L{=}96$ joint)", ha="center", fontsize=7.6, color=C_SO3, fontweight="bold")
     ax1.text(5.0, 1.11, "$S_5 \\not\\subset SO(3)$", ha="center", fontsize=7.6, color=C_GDN, fontweight="bold")
     ax1.set_xticks(x)
@@ -314,10 +314,13 @@ def make_fig2() -> None:
         )
         if idx == 2:
             for b, m, up in zip(bars, means, yerr_p[1]):
-                ax2.text(b.get_x() + b.get_width() / 2, m + up + 0.025, f"{m:.2f}", ha="center", va="bottom", fontsize=7.0, fontweight="bold", color=C_SO3)
+                ax2.text(b.get_x() + b.get_width() / 2, m + up + 0.042, f"{m:.2f}", ha="center", va="bottom", fontsize=7.0, fontweight="bold", color=C_SO3)
 
+    mix_k60_m, mix_k60_s = ms(d_nope_mqar["a5_mqar_joint"]["graded_124m_mixed"]["ood_K60_L96"])
+    pure_k60_m, pure_k60_s = ms(d_pur["a5_mqar_joint"]["graded_124m_pure_na"]["ood_K60_L96"])
     ax2.annotate(
-        "+8.9 pp\n2.4× tighter SD", xy=(2 + bw2, 0.89), xytext=(2.62, 1.09),
+        f"+{(pure_k60_m - mix_k60_m)*100:.1f} pp\n{mix_k60_s / pure_k60_s:.1f}× tighter SD",
+        xy=(2 + bw2, pure_k60_m + pure_k60_s + 0.11), xytext=(2.62, 1.11),
         fontsize=7.2, fontweight="bold", color=C_SO3, ha="center",
         arrowprops=dict(arrowstyle="->", color=C_SO3, lw=0.9),
     )
@@ -377,8 +380,10 @@ def make_fig3() -> None:
     ax1.annotate("Twin s1\naliasing", xy=(0 + bw, fw_s1_delta),
                  xytext=(0.64, 0.105), fontsize=7.0, color=C_TWIN, fontweight="bold", ha="center",
                  arrowprops=dict(arrowstyle="->", color=C_TWIN, lw=0.9))
+    rp_fw_m = float(np.mean([r["fineweb_full_5M"]["nll_nats"] for r in rope]))
+    rp_py_m = float(np.mean([r["python_code"]["code_first_tok_indent12_nll"] for r in rope]))
     ax1.set_xticks(xa)
-    ax1.set_xticklabels(["FW 5M NLL\n(RoPE: 3.533)", "Py $\\geq$12-ind\n(RoPE: 2.944)"], fontsize=7.9)
+    ax1.set_xticklabels([f"FW 5M NLL\n(RoPE: {rp_fw_m:.3f})", f"Py $\\geq$12-ind\n(RoPE: {rp_py_m:.3f})"], fontsize=7.9)
     ax1.set_ylabel("$\\Delta$ NLL vs. RoPE Mean ($\\downarrow$ better)")
     ax1.set_ylim(-0.125, 0.225)
     ax1.set_title("(A) 124M Pretraining (3/3 Sweep)", pad=6)
@@ -428,9 +433,11 @@ def make_fig3() -> None:
         ax3.scatter(np.full(3, i) + np.array([-0.10, 0.0, 0.10]), vals, color="#0F172A", s=18, zorder=5)
         ax3.text(i, max(vals) + 0.035, f"+{np.mean(vals):.3f}", ha="center", va="bottom", fontsize=7.2, fontweight="bold", color=C_DYARN)
 
+    ax_ratios = [float(np.mean([x["axis_proj_frob_ratio_vs_init"] for x in a["part_a_geometry"]["learned_parameters"]])) for a in aut]
+    er_fw = [float(a["part_a_geometry"]["datasets"]["fineweb"]["global"]["effective_rank"]) for a in aut]
     ax3.text(
         0.04, 0.95,
-        "Spontaneous 3D Learning:\n• axis_proj: 6.30±0.02×\n• eff_rank: 2.097 (FW)\n• I2b keeps all 15 $v_0$ lanes",
+        f"Spontaneous 3D Learning:\n• axis_proj: {np.mean(ax_ratios):.2f}±{np.std(ax_ratios, ddof=1):.2f}×\n• eff_rank: {np.mean(er_fw):.3f} (FW)\n• I2b keeps all 15 $v_0$ lanes",
         transform=ax3.transAxes, va="top", ha="left", fontsize=6.9,
         bbox=dict(boxstyle="round,pad=0.32", facecolor="#FFF7ED", edgecolor=C_YARN, lw=0.8),
     )
@@ -473,7 +480,9 @@ def make_fig4() -> None:
     ax1.plot(lens, [so3_s1["final_eval"][f"L{L}"]["final_acc"] for L in lens], color=C_SO3, marker="d", ms=3.5, lw=1.0, ls=":", alpha=0.65, label="$SO(3)$ s1 (plateau)")
 
     tw_m = np.mean([[r["final_eval"][f"L{L}"]["final_acc"] for L in lens] for r in tw_rs], axis=0)
-    ax1.plot(lens, [tw_rs[0]["final_eval"][f"L{L}"]["final_acc"] for L in lens], color=C_TWIN, marker="^", ms=4.2, lw=1.4, alpha=0.92, label="Twin s0 (ID 68%, OOD 5%)")
+    tw0_id = tw_rs[0]["final_eval"]["L16"]["final_acc"] * 100
+    tw0_ood = tw_rs[0]["final_eval"]["L96"]["final_acc"] * 100
+    ax1.plot(lens, [tw_rs[0]["final_eval"][f"L{L}"]["final_acc"] for L in lens], color=C_TWIN, marker="^", ms=4.2, lw=1.4, alpha=0.92, label=f"Twin s0 (ID {tw0_id:.0f}%, OOD {tw0_ood:.0f}%)")
     ax1.plot(lens, tw_m, color=C_TWIN, lw=1.0, ls=":", alpha=0.60)
     rp_m = np.mean([[r["final_eval"][f"L{L}"]["final_acc"] for L in lens] for r in rp_rs], axis=0)
     ax1.plot(lens, rp_m, color=C_ROPE, marker="x", ms=4.0, lw=1.2, label="RoPE (3-seed mean)")
@@ -504,7 +513,9 @@ def make_fig4() -> None:
     ax2.axvline(2500, color="#475569", ls="--", lw=1.0)
     ax2.text(1450, 0.405, "Phase 1 ($w_{\\mathrm{kl}}{=}0.05$)", ha="center", fontsize=6.9, color="#334155")
     ax2.text(3280, 0.405, "Phase 2 ($\\to 1.60$)", ha="center", fontsize=6.9, color="#334155")
-    ax2.annotate("5.4×–5.9×\ncollapse", xy=(3960, 0.054), xytext=(3300, 0.012),
+    r_s0 = so3_s0["training_curve"][4]["train_fw_kl"] / so3_s0["training_curve"][-1]["train_fw_kl"]
+    r_s2 = so3_s2["training_curve"][4]["train_fw_kl"] / so3_s2["training_curve"][-1]["train_fw_kl"]
+    ax2.annotate(f"{min(r_s0, r_s2):.1f}×–{max(r_s0, r_s2):.1f}×\ncollapse", xy=(3960, 0.054), xytext=(3300, 0.012),
                  fontsize=7.0, fontweight="bold", color=C_SO3, ha="center",
                  arrowprops=dict(arrowstyle="->", color=C_SO3, lw=0.9))
     ax2.set_xlabel("SFT Step")

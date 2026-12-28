@@ -30,7 +30,7 @@ def main() -> None:
 
     # 2. Exact relative holonomy invariance: <T_{G_t*} q, T_{G_s*} k> == <q, T_{G_t G_s*} k>
     g_s = u_a
-    g_t = ab  # U_b * U_a (wait: u_a * u_b -> G_t G_s* = u_a u_b u_a*)
+    g_t = ba  # Causal left-accumulated G_t = U_b U_a => G_t G_s* = U_b
     q = torch.randn(4)
     k = torch.randn(4)
     t_gt_star_q = quat_mul(quat_mul(quat_conj(g_t), q), g_t)
@@ -39,7 +39,7 @@ def main() -> None:
     t_rel_k = quat_mul(quat_mul(rel_g, k), quat_conj(rel_g))
     lhs = float((t_gt_star_q * t_gs_star_k).sum())
     rhs = float((q * t_rel_k).sum())
-    print(f"[2] Relative holonomy error : |<T_{{G_t*}}q, T_{{G_s*}}k> - <q, T_{{G_t G_s*}}k>| = {abs(lhs - rhs):.2e}")
+    print(f"[2] Relative holonomy error : |<T_{{G_t*}}q, T_{{G_s*}}k> - <q, T_{{G_t G_s*}}k>| = {abs(lhs - rhs):.2e} (||G_t G_s* - U_b||={(rel_g - u_b).norm().item():.2e})")
 
     # 3. Layout-C 124M-family mini forward pass (Vault + Abelian SO(2) + Pure Zero-Base SO(3)+1)
     cfg_64 = GradedGauge124MConfig(

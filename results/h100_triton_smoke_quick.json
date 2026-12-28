@@ -1,0 +1,69 @@
+{
+  "scan_errs": {
+    "T128": {
+      "fwd_max_diff": 9e-07,
+      "bwd_max_diff": 3.15e-05,
+      "bwd_rel_diff": 1.1e-06
+    },
+    "T300": {
+      "fwd_max_diff": 1.5e-06,
+      "bwd_max_diff": 6.1e-05,
+      "bwd_rel_diff": 1.4e-06
+    },
+    "T1024": {
+      "fwd_max_diff": 4.1e-06,
+      "bwd_max_diff": 0.000206,
+      "bwd_rel_diff": 2.1e-06
+    },
+    "T4096_coherent_radial_vs_fp64": {
+      "fwd_max_diff": 4.7e-06,
+      "bwd_rel_diff": 0.0012768
+    }
+  },
+  "qkv_errs": {
+    "so3": {
+      "fwd_q_rel": 1e-07,
+      "bwd_qkv_rel": 1e-07,
+      "bwd_gl_rel": 2e-07,
+      "bwd_gr_rel": 0.0,
+      "bwd_c_rel": 1e-07,
+      "bwd_lam_rel": 2e-07
+    },
+    "so4": {
+      "fwd_q_rel": 1e-07,
+      "bwd_qkv_rel": 2e-07,
+      "bwd_gl_rel": 2e-07,
+      "bwd_gr_rel": 2e-07,
+      "bwd_c_rel": 0.0,
+      "bwd_lam_rel": 1e-07
+    }
+  },
+  "out_errs": {
+    "so3": {
+      "fwd_y_rel": 1e-07,
+      "bwd_x_rel": 2e-07,
+      "bwd_gl_rel": 2e-07,
+      "bwd_gr_rel": 0.0
+    },
+    "so4": {
+      "fwd_y_rel": 1e-07,
+      "bwd_x_rel": 2e-07,
+      "bwd_gl_rel": 2e-07,
+      "bwd_gr_rel": 3e-07
+    }
+  },
+  "bf16_checks": {
+    "so3_split_bf16_ok": true,
+    "so4_split_bf16_ok": true,
+    "ckpt_fp32_freq_bitwise_exact": true,
+    "T16384_fwd_finite": true,
+    "bf16_kv_check": {
+      "bf16_mean_abs_logit_diff": 0.00546,
+      "bf16_max_abs_logit_diff": 0.043,
+      "bf16_top1_token_agreement": 0.9766
+    }
+  },
+  "h100_124m_bench": {},
+  "elapsed_sec": 33.08,
+  "est_usd": 0.0394
+}

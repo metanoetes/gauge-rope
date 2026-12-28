@@ -1,0 +1,503 @@
+{
+  "config": {
+    "tasks": [
+      "a5_mqar_joint"
+    ],
+    "arms": [
+      "standard_rope",
+      "paper1_so2_helical",
+      "so3_globe_qkv",
+      "graded_so2_so3_cay2"
+    ],
+    "seeds": [
+      0
+    ],
+    "steps": 3000,
+    "batch_size": 64,
+    "n_eval": 1024,
+    "d_model": 128,
+    "n_layers": 3,
+    "device": "modal-cuda",
+    "out": "results/gate_b_a5_mqar_L3_s0.json"
+  },
+  "total_wall_sec": 253.69,
+  "summary": {
+    "a5_mqar_joint": {
+      "standard_rope": {
+        "n_seeds": 1,
+        "params": 468864,
+        "d_ff": 320,
+        "id_K16_L0_mqar": {
+          "mean": 0.0791,
+          "std": 0.0,
+          "per_seed": [
+            0.0791
+          ]
+        },
+        "id_K16_L16": {
+          "mean": 0.0771,
+          "std": 0.0,
+          "per_seed": [
+            0.0771
+          ]
+        },
+        "ood_K16_L48": {
+          "mean": 0.0762,
+          "std": 0.0,
+          "per_seed": [
+            0.0762
+          ]
+        },
+        "ood_K16_L96": {
+          "mean": 0.082,
+          "std": 0.0,
+          "per_seed": [
+            0.082
+          ]
+        },
+        "ood_K16_L144": {
+          "mean": 0.0762,
+          "std": 0.0,
+          "per_seed": [
+            0.0762
+          ]
+        },
+        "ood_K24_L96": {
+          "mean": 0.0557,
+          "std": 0.0,
+          "per_seed": [
+            0.0557
+          ]
+        },
+        "ood_K16_L48_fill64": {
+          "mean": 0.0693,
+          "std": 0.0,
+          "per_seed": [
+            0.0693
+          ]
+        }
+      },
+      "paper1_so2_helical": {
+        "n_seeds": 1,
+        "params": 468900,
+        "d_ff": 256,
+        "id_K16_L0_mqar": {
+          "mean": 0.0664,
+          "std": 0.0,
+          "per_seed": [
+            0.0664
+          ]
+        },
+        "id_K16_L16": {
+          "mean": 0.0752,
+          "std": 0.0,
+          "per_seed": [
+            0.0752
+          ]
+        },
+        "ood_K16_L48": {
+          "mean": 0.0654,
+          "std": 0.0,
+          "per_seed": [
+            0.0654
+          ]
+        },
+        "ood_K16_L96": {
+          "mean": 0.0713,
+          "std": 0.0,
+          "per_seed": [
+            0.0713
+          ]
+        },
+        "ood_K16_L144": {
+          "mean": 0.0811,
+          "std": 0.0,
+          "per_seed": [
+            0.0811
+          ]
+        },
+        "ood_K24_L96": {
+          "mean": 0.0586,
+          "std": 0.0,
+          "per_seed": [
+            0.0586
+          ]
+        },
+        "ood_K16_L48_fill64": {
+          "mean": 0.0791,
+          "std": 0.0,
+          "per_seed": [
+            0.0791
+          ]
+        }
+      },
+      "so3_globe_qkv": {
+        "n_seeds": 1,
+        "params": 469200,
+        "d_ff": 240,
+        "id_K16_L0_mqar": {
+          "mean": 0.0869,
+          "std": 0.0,
+          "per_seed": [
+            0.0869
+          ]
+        },
+        "id_K16_L16": {
+          "mean": 0.084,
+          "std": 0.0,
+          "per_seed": [
+            0.084
+          ]
+        },
+        "ood_K16_L48": {
+          "mean": 0.1025,
+          "std": 0.0,
+          "per_seed": [
+            0.1025
+          ]
+        },
+        "ood_K16_L96": {
+          "mean": 0.0752,
+          "std": 0.0,
+          "per_seed": [
+            0.0752
+          ]
+        },
+        "ood_K16_L144": {
+          "mean": 0.0771,
+          "std": 0.0,
+          "per_seed": [
+            0.0771
+          ]
+        },
+        "ood_K24_L96": {
+          "mean": 0.0459,
+          "std": 0.0,
+          "per_seed": [
+            0.0459
+          ]
+        },
+        "ood_K16_L48_fill64": {
+          "mean": 0.0752,
+          "std": 0.0,
+          "per_seed": [
+            0.0752
+          ]
+        },
+        "L0_i_mag": {
+          "mean": 0.9715,
+          "std": 0.0,
+          "per_seed": [
+            0.9715
+          ]
+        },
+        "L0_jk_nonabelian_mag": {
+          "mean": 0.9042,
+          "std": 0.0,
+          "per_seed": [
+            0.9042
+          ]
+        }
+      },
+      "graded_so2_so3_cay2": {
+        "n_seeds": 1,
+        "params": 468906,
+        "d_ff": 232,
+        "id_K16_L0_mqar": {
+          "mean": 0.0605,
+          "std": 0.0,
+          "per_seed": [
+            0.0605
+          ]
+        },
+        "id_K16_L16": {
+          "mean": 0.082,
+          "std": 0.0,
+          "per_seed": [
+            0.082
+          ]
+        },
+        "ood_K16_L48": {
+          "mean": 0.0879,
+          "std": 0.0,
+          "per_seed": [
+            0.0879
+          ]
+        },
+        "ood_K16_L96": {
+          "mean": 0.0645,
+          "std": 0.0,
+          "per_seed": [
+            0.0645
+          ]
+        },
+        "ood_K16_L144": {
+          "mean": 0.0908,
+          "std": 0.0,
+          "per_seed": [
+            0.0908
+          ]
+        },
+        "ood_K24_L96": {
+          "mean": 0.0469,
+          "std": 0.0,
+          "per_seed": [
+            0.0469
+          ]
+        },
+        "ood_K16_L48_fill64": {
+          "mean": 0.0723,
+          "std": 0.0,
+          "per_seed": [
+            0.0723
+          ]
+        },
+        "L0_i_mag": {
+          "mean": 1.2801,
+          "std": 0.0,
+          "per_seed": [
+            1.2801
+          ]
+        },
+        "L0_jk_nonabelian_mag": {
+          "mean": 1.1802,
+          "std": 0.0,
+          "per_seed": [
+            1.1802
+          ]
+        }
+      }
+    }
+  },
+  "runs": [
+    {
+      "task": "a5_mqar_joint",
+      "arm": "standard_rope",
+      "seed": 0,
+      "n_heads": 4,
+      "d_ff": 320,
+      "params": 468864,
+      "steps": 3000,
+      "batch_size": 64,
+      "elapsed_sec": 45.39,
+      "loss_curve": [
+        4.1129,
+        4.0089,
+        3.9784,
+        3.9336,
+        3.8816,
+        3.8284,
+        3.7538,
+        3.7015,
+        3.6581,
+        3.6323
+      ],
+      "metrics": {
+        "id_K16_L0_mqar": 0.0791,
+        "id_K16_L16": 0.0771,
+        "ood_K16_L48": 0.0762,
+        "ood_K16_L96": 0.082,
+        "ood_K16_L144": 0.0762,
+        "ood_K24_L96": 0.0557,
+        "ood_K16_L48_fill64": 0.0693
+      },
+      "gate_stats": {}
+    },
+    {
+      "task": "a5_mqar_joint",
+      "arm": "paper1_so2_helical",
+      "seed": 0,
+      "n_heads": 4,
+      "d_ff": 256,
+      "params": 468900,
+      "steps": 3000,
+      "batch_size": 64,
+      "elapsed_sec": 80.24,
+      "loss_curve": [
+        4.1322,
+        4.0444,
+        3.9871,
+        3.8935,
+        3.784,
+        3.6888,
+        3.5723,
+        3.5156,
+        3.4599,
+        3.4354
+      ],
+      "metrics": {
+        "id_K16_L0_mqar": 0.0664,
+        "id_K16_L16": 0.0752,
+        "ood_K16_L48": 0.0654,
+        "ood_K16_L96": 0.0713,
+        "ood_K16_L144": 0.0811,
+        "ood_K24_L96": 0.0586,
+        "ood_K16_L48_fill64": 0.0791
+      },
+      "gate_stats": {
+        "L0_lams": [
+          0.0009,
+          0.0043,
+          0.0191,
+          0.0912
+        ],
+        "L1_lams": [
+          0.0009,
+          0.005,
+          0.0239,
+          0.1055
+        ],
+        "L2_lams": [
+          0.001,
+          0.0039,
+          0.0206,
+          0.1205
+        ]
+      }
+    },
+    {
+      "task": "a5_mqar_joint",
+      "arm": "so3_globe_qkv",
+      "seed": 0,
+      "n_heads": 4,
+      "d_ff": 240,
+      "params": 469200,
+      "steps": 3000,
+      "batch_size": 64,
+      "elapsed_sec": 213.45,
+      "loss_curve": [
+        4.1751,
+        4.1119,
+        4.1082,
+        4.0874,
+        4.0546,
+        4.0178,
+        3.9488,
+        3.8707,
+        3.807,
+        3.7561
+      ],
+      "metrics": {
+        "id_K16_L0_mqar": 0.0869,
+        "id_K16_L16": 0.084,
+        "ood_K16_L48": 0.1025,
+        "ood_K16_L96": 0.0752,
+        "ood_K16_L144": 0.0771,
+        "ood_K24_L96": 0.0459,
+        "ood_K16_L48_fill64": 0.0752,
+        "L0_i_mag": 0.9715,
+        "L0_jk_nonabelian_mag": 0.9042
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.02,
+          0.139,
+          0.377,
+          0.833
+        ],
+        "L0_lams": [
+          0.001,
+          0.0043,
+          0.0181,
+          0.0922
+        ],
+        "L1_eps": [
+          0.023,
+          0.127,
+          0.413,
+          0.833
+        ],
+        "L1_lams": [
+          0.0017,
+          0.0112,
+          0.0396,
+          0.1606
+        ],
+        "L2_eps": [
+          0.019,
+          0.105,
+          0.395,
+          0.833
+        ],
+        "L2_lams": [
+          0.0008,
+          0.0054,
+          0.0259,
+          0.2037
+        ]
+      }
+    },
+    {
+      "task": "a5_mqar_joint",
+      "arm": "graded_so2_so3_cay2",
+      "seed": 0,
+      "n_heads": 4,
+      "d_ff": 232,
+      "params": 468906,
+      "steps": 3000,
+      "batch_size": 64,
+      "elapsed_sec": 230.66,
+      "loss_curve": [
+        4.1739,
+        4.0975,
+        4.0987,
+        4.0658,
+        4.0386,
+        3.9863,
+        3.9165,
+        3.8321,
+        3.7703,
+        3.7265
+      ],
+      "metrics": {
+        "id_K16_L0_mqar": 0.0605,
+        "id_K16_L16": 0.082,
+        "ood_K16_L48": 0.0879,
+        "ood_K16_L96": 0.0645,
+        "ood_K16_L144": 0.0908,
+        "ood_K24_L96": 0.0469,
+        "ood_K16_L48_fill64": 0.0723,
+        "L0_i_mag": 1.2801,
+        "L0_jk_nonabelian_mag": 1.1802
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.0,
+          0.0,
+          0.157,
+          0.825
+        ],
+        "L0_lams": [
+          0.0012,
+          0.0331,
+          0.0008,
+          0.0546
+        ],
+        "L1_eps": [
+          0.0,
+          0.0,
+          0.19,
+          0.844
+        ],
+        "L1_lams": [
+          0.0019,
+          0.0406,
+          0.001,
+          0.0679
+        ],
+        "L2_eps": [
+          0.0,
+          0.0,
+          0.175,
+          0.836
+        ],
+        "L2_lams": [
+          0.0017,
+          0.0352,
+          0.0013,
+          0.066
+        ]
+      }
+    }
+  ]
+}

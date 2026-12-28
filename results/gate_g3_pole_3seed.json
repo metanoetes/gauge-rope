@@ -1,0 +1,2148 @@
+{
+  "config": {
+    "tasks": [
+      "pole_overwrite"
+    ],
+    "arms": [
+      "standard_rope",
+      "paper1_so2_helical",
+      "so4_qk_only",
+      "su2_left_qkv",
+      "so3_globe_qkv",
+      "so4_twin_qkv"
+    ],
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "steps": 1500,
+    "batch_size": 64,
+    "n_eval": 1024,
+    "device": "cpu",
+    "workers": 7,
+    "out": "results/gate_g3_pole_3seed.json"
+  },
+  "total_wall_sec": 2804.5,
+  "summary": {
+    "pole_overwrite": {
+      "standard_rope": {
+        "n_seeds": 3,
+        "params": 83264,
+        "d_ff": 160,
+        "id_U8_rep_overwritten_acc": {
+          "mean": 0.3323,
+          "std": 0.5444,
+          "per_seed": [
+            0.9609,
+            0.0156,
+            0.0205
+          ]
+        },
+        "id_U8_rep_stale_err": {
+          "mean": 0.1204,
+          "std": 0.0893,
+          "per_seed": [
+            0.0176,
+            0.1787,
+            0.165
+          ]
+        },
+        "id_U8_rep_untouched_acc": {
+          "mean": 0.3532,
+          "std": 0.44,
+          "per_seed": [
+            0.8613,
+            0.1016,
+            0.0967
+          ]
+        },
+        "id_U8_rep_bal_acc": {
+          "mean": 0.3428,
+          "std": 0.4922,
+          "per_seed": [
+            0.9111,
+            0.0586,
+            0.0586
+          ]
+        },
+        "ood_U24_nonrep_overwritten_acc": {
+          "mean": 0.2689,
+          "std": 0.442,
+          "per_seed": [
+            0.7793,
+            0.0127,
+            0.0146
+          ]
+        },
+        "ood_U24_nonrep_stale_err": {
+          "mean": 0.2558,
+          "std": 0.0502,
+          "per_seed": [
+            0.1982,
+            0.29,
+            0.2793
+          ]
+        },
+        "ood_U24_nonrep_untouched_acc": {
+          "mean": 0.0921,
+          "std": 0.1334,
+          "per_seed": [
+            0.2461,
+            0.0146,
+            0.0156
+          ]
+        },
+        "ood_U24_nonrep_bal_acc": {
+          "mean": 0.1805,
+          "std": 0.2877,
+          "per_seed": [
+            0.5127,
+            0.0136,
+            0.0151
+          ]
+        },
+        "ood_U32_nonrep_overwritten_acc": {
+          "mean": 0.2676,
+          "std": 0.444,
+          "per_seed": [
+            0.7803,
+            0.0127,
+            0.0098
+          ]
+        },
+        "ood_U32_nonrep_stale_err": {
+          "mean": 0.2813,
+          "std": 0.073,
+          "per_seed": [
+            0.1973,
+            0.3164,
+            0.3301
+          ]
+        },
+        "ood_U32_nonrep_untouched_acc": {
+          "mean": 0.0511,
+          "std": 0.0581,
+          "per_seed": [
+            0.1182,
+            0.0166,
+            0.0186
+          ]
+        },
+        "ood_U32_nonrep_bal_acc": {
+          "mean": 0.1593,
+          "std": 0.251,
+          "per_seed": [
+            0.4492,
+            0.0146,
+            0.0142
+          ]
+        },
+        "ood_U32_rep_overwritten_acc": {
+          "mean": 0.0397,
+          "std": 0.0468,
+          "per_seed": [
+            0.0938,
+            0.0127,
+            0.0127
+          ]
+        },
+        "ood_U32_rep_stale_err": {
+          "mean": 0.3145,
+          "std": 0.0888,
+          "per_seed": [
+            0.417,
+            0.2637,
+            0.2627
+          ]
+        },
+        "ood_U32_rep_untouched_acc": {
+          "mean": 0.0163,
+          "std": 0.0023,
+          "per_seed": [
+            0.0137,
+            0.0176,
+            0.0176
+          ]
+        },
+        "ood_U32_rep_bal_acc": {
+          "mean": 0.028,
+          "std": 0.0222,
+          "per_seed": [
+            0.0537,
+            0.0152,
+            0.0152
+          ]
+        },
+        "ood_U48_nonrep_overwritten_acc": {
+          "mean": 0.0462,
+          "std": 0.0631,
+          "per_seed": [
+            0.1191,
+            0.0098,
+            0.0098
+          ]
+        },
+        "ood_U48_nonrep_stale_err": {
+          "mean": 0.4304,
+          "std": 0.0405,
+          "per_seed": [
+            0.4756,
+            0.418,
+            0.3975
+          ]
+        },
+        "ood_U48_nonrep_untouched_acc": {
+          "mean": 0.0208,
+          "std": 0.0031,
+          "per_seed": [
+            0.0244,
+            0.0195,
+            0.0186
+          ]
+        },
+        "ood_U48_nonrep_bal_acc": {
+          "mean": 0.0335,
+          "std": 0.0331,
+          "per_seed": [
+            0.0717,
+            0.0146,
+            0.0142
+          ]
+        }
+      },
+      "paper1_so2_helical": {
+        "n_seeds": 3,
+        "params": 83270,
+        "d_ff": 128,
+        "id_U8_rep_overwritten_acc": {
+          "mean": 0.9577,
+          "std": 0.0057,
+          "per_seed": [
+            0.96,
+            0.9619,
+            0.9512
+          ]
+        },
+        "id_U8_rep_stale_err": {
+          "mean": 0.0231,
+          "std": 0.0096,
+          "per_seed": [
+            0.0166,
+            0.0186,
+            0.0342
+          ]
+        },
+        "id_U8_rep_untouched_acc": {
+          "mean": 0.8669,
+          "std": 0.0127,
+          "per_seed": [
+            0.8545,
+            0.8662,
+            0.8799
+          ]
+        },
+        "id_U8_rep_bal_acc": {
+          "mean": 0.9123,
+          "std": 0.0044,
+          "per_seed": [
+            0.9073,
+            0.9141,
+            0.9156
+          ]
+        },
+        "ood_U24_nonrep_overwritten_acc": {
+          "mean": 0.1852,
+          "std": 0.1349,
+          "per_seed": [
+            0.249,
+            0.0303,
+            0.2764
+          ]
+        },
+        "ood_U24_nonrep_stale_err": {
+          "mean": 0.6677,
+          "std": 0.0241,
+          "per_seed": [
+            0.6641,
+            0.6934,
+            0.6455
+          ]
+        },
+        "ood_U24_nonrep_untouched_acc": {
+          "mean": 0.7204,
+          "std": 0.0598,
+          "per_seed": [
+            0.7139,
+            0.7832,
+            0.6641
+          ]
+        },
+        "ood_U24_nonrep_bal_acc": {
+          "mean": 0.4528,
+          "std": 0.0403,
+          "per_seed": [
+            0.4814,
+            0.4068,
+            0.4703
+          ]
+        },
+        "ood_U32_nonrep_overwritten_acc": {
+          "mean": 0.111,
+          "std": 0.0944,
+          "per_seed": [
+            0.1172,
+            0.0137,
+            0.2021
+          ]
+        },
+        "ood_U32_nonrep_stale_err": {
+          "mean": 0.6699,
+          "std": 0.0456,
+          "per_seed": [
+            0.7217,
+            0.6357,
+            0.6523
+          ]
+        },
+        "ood_U32_nonrep_untouched_acc": {
+          "mean": 0.6383,
+          "std": 0.1001,
+          "per_seed": [
+            0.6406,
+            0.7373,
+            0.5371
+          ]
+        },
+        "ood_U32_nonrep_bal_acc": {
+          "mean": 0.3747,
+          "std": 0.0047,
+          "per_seed": [
+            0.3789,
+            0.3755,
+            0.3696
+          ]
+        },
+        "ood_U32_rep_overwritten_acc": {
+          "mean": 0.3444,
+          "std": 0.2822,
+          "per_seed": [
+            0.5918,
+            0.0371,
+            0.4043
+          ]
+        },
+        "ood_U32_rep_stale_err": {
+          "mean": 0.5033,
+          "std": 0.1631,
+          "per_seed": [
+            0.333,
+            0.6582,
+            0.5186
+          ]
+        },
+        "ood_U32_rep_untouched_acc": {
+          "mean": 0.3691,
+          "std": 0.0893,
+          "per_seed": [
+            0.4717,
+            0.3086,
+            0.3271
+          ]
+        },
+        "ood_U32_rep_bal_acc": {
+          "mean": 0.3568,
+          "std": 0.1796,
+          "per_seed": [
+            0.5317,
+            0.1729,
+            0.3657
+          ]
+        },
+        "ood_U48_nonrep_overwritten_acc": {
+          "mean": 0.0078,
+          "std": 0.002,
+          "per_seed": [
+            0.0059,
+            0.0078,
+            0.0098
+          ]
+        },
+        "ood_U48_nonrep_stale_err": {
+          "mean": 0.6934,
+          "std": 0.0076,
+          "per_seed": [
+            0.6973,
+            0.6846,
+            0.6982
+          ]
+        },
+        "ood_U48_nonrep_untouched_acc": {
+          "mean": 0.3496,
+          "std": 0.0772,
+          "per_seed": [
+            0.3887,
+            0.2607,
+            0.3994
+          ]
+        },
+        "ood_U48_nonrep_bal_acc": {
+          "mean": 0.1787,
+          "std": 0.0387,
+          "per_seed": [
+            0.1973,
+            0.1342,
+            0.2046
+          ]
+        }
+      },
+      "so4_qk_only": {
+        "n_seeds": 3,
+        "params": 83208,
+        "d_ff": 95,
+        "id_U8_rep_overwritten_acc": {
+          "mean": 0.946,
+          "std": 0.0108,
+          "per_seed": [
+            0.9531,
+            0.9512,
+            0.9336
+          ]
+        },
+        "id_U8_rep_stale_err": {
+          "mean": 0.0293,
+          "std": 0.0087,
+          "per_seed": [
+            0.0225,
+            0.0264,
+            0.0391
+          ]
+        },
+        "id_U8_rep_untouched_acc": {
+          "mean": 0.8721,
+          "std": 0.024,
+          "per_seed": [
+            0.8457,
+            0.8779,
+            0.8926
+          ]
+        },
+        "id_U8_rep_bal_acc": {
+          "mean": 0.909,
+          "std": 0.0083,
+          "per_seed": [
+            0.8994,
+            0.9145,
+            0.9131
+          ]
+        },
+        "ood_U24_nonrep_overwritten_acc": {
+          "mean": 0.9199,
+          "std": 0.0346,
+          "per_seed": [
+            0.9492,
+            0.9287,
+            0.8818
+          ]
+        },
+        "ood_U24_nonrep_stale_err": {
+          "mean": 0.054,
+          "std": 0.0341,
+          "per_seed": [
+            0.0254,
+            0.0449,
+            0.0918
+          ]
+        },
+        "ood_U24_nonrep_untouched_acc": {
+          "mean": 0.4333,
+          "std": 0.2246,
+          "per_seed": [
+            0.5127,
+            0.6074,
+            0.1797
+          ]
+        },
+        "ood_U24_nonrep_bal_acc": {
+          "mean": 0.6766,
+          "std": 0.1276,
+          "per_seed": [
+            0.7309,
+            0.7681,
+            0.5308
+          ]
+        },
+        "ood_U32_nonrep_overwritten_acc": {
+          "mean": 0.9535,
+          "std": 0.0274,
+          "per_seed": [
+            0.9668,
+            0.9717,
+            0.9219
+          ]
+        },
+        "ood_U32_nonrep_stale_err": {
+          "mean": 0.028,
+          "std": 0.0248,
+          "per_seed": [
+            0.0137,
+            0.0137,
+            0.0566
+          ]
+        },
+        "ood_U32_nonrep_untouched_acc": {
+          "mean": 0.3565,
+          "std": 0.1598,
+          "per_seed": [
+            0.4473,
+            0.4502,
+            0.1719
+          ]
+        },
+        "ood_U32_nonrep_bal_acc": {
+          "mean": 0.6549,
+          "std": 0.0936,
+          "per_seed": [
+            0.707,
+            0.7109,
+            0.5469
+          ]
+        },
+        "ood_U32_rep_overwritten_acc": {
+          "mean": 0.8561,
+          "std": 0.0476,
+          "per_seed": [
+            0.876,
+            0.8906,
+            0.8018
+          ]
+        },
+        "ood_U32_rep_stale_err": {
+          "mean": 0.1136,
+          "std": 0.0507,
+          "per_seed": [
+            0.0801,
+            0.0889,
+            0.1719
+          ]
+        },
+        "ood_U32_rep_untouched_acc": {
+          "mean": 0.1077,
+          "std": 0.0784,
+          "per_seed": [
+            0.0645,
+            0.1982,
+            0.0605
+          ]
+        },
+        "ood_U32_rep_bal_acc": {
+          "mean": 0.4819,
+          "std": 0.0575,
+          "per_seed": [
+            0.4703,
+            0.5444,
+            0.4311
+          ]
+        },
+        "ood_U48_nonrep_overwritten_acc": {
+          "mean": 0.9329,
+          "std": 0.0282,
+          "per_seed": [
+            0.9502,
+            0.9482,
+            0.9004
+          ]
+        },
+        "ood_U48_nonrep_stale_err": {
+          "mean": 0.0439,
+          "std": 0.029,
+          "per_seed": [
+            0.0234,
+            0.0312,
+            0.0771
+          ]
+        },
+        "ood_U48_nonrep_untouched_acc": {
+          "mean": 0.1068,
+          "std": 0.0902,
+          "per_seed": [
+            0.0518,
+            0.2109,
+            0.0576
+          ]
+        },
+        "ood_U48_nonrep_bal_acc": {
+          "mean": 0.5199,
+          "std": 0.0529,
+          "per_seed": [
+            0.501,
+            0.5796,
+            0.479
+          ]
+        }
+      },
+      "su2_left_qkv": {
+        "n_seeds": 3,
+        "params": 83368,
+        "d_ff": 120,
+        "id_U8_rep_overwritten_acc": {
+          "mean": 0.9502,
+          "std": 0.0102,
+          "per_seed": [
+            0.957,
+            0.9551,
+            0.9385
+          ]
+        },
+        "id_U8_rep_stale_err": {
+          "mean": 0.0316,
+          "std": 0.0099,
+          "per_seed": [
+            0.0264,
+            0.0254,
+            0.043
+          ]
+        },
+        "id_U8_rep_untouched_acc": {
+          "mean": 0.8815,
+          "std": 0.0091,
+          "per_seed": [
+            0.8789,
+            0.874,
+            0.8916
+          ]
+        },
+        "id_U8_rep_bal_acc": {
+          "mean": 0.9158,
+          "std": 0.0019,
+          "per_seed": [
+            0.918,
+            0.9145,
+            0.915
+          ]
+        },
+        "ood_U24_nonrep_overwritten_acc": {
+          "mean": 0.9222,
+          "std": 0.0215,
+          "per_seed": [
+            0.9326,
+            0.9365,
+            0.8975
+          ]
+        },
+        "ood_U24_nonrep_stale_err": {
+          "mean": 0.0566,
+          "std": 0.0212,
+          "per_seed": [
+            0.0449,
+            0.0439,
+            0.0811
+          ]
+        },
+        "ood_U24_nonrep_untouched_acc": {
+          "mean": 0.6872,
+          "std": 0.0484,
+          "per_seed": [
+            0.7256,
+            0.6328,
+            0.7031
+          ]
+        },
+        "ood_U24_nonrep_bal_acc": {
+          "mean": 0.8047,
+          "std": 0.0225,
+          "per_seed": [
+            0.8291,
+            0.7847,
+            0.8003
+          ]
+        },
+        "ood_U32_nonrep_overwritten_acc": {
+          "mean": 0.9482,
+          "std": 0.0256,
+          "per_seed": [
+            0.96,
+            0.9658,
+            0.9189
+          ]
+        },
+        "ood_U32_nonrep_stale_err": {
+          "mean": 0.0348,
+          "std": 0.0217,
+          "per_seed": [
+            0.0254,
+            0.0195,
+            0.0596
+          ]
+        },
+        "ood_U32_nonrep_untouched_acc": {
+          "mean": 0.6758,
+          "std": 0.0308,
+          "per_seed": [
+            0.6504,
+            0.667,
+            0.71
+          ]
+        },
+        "ood_U32_nonrep_bal_acc": {
+          "mean": 0.812,
+          "std": 0.006,
+          "per_seed": [
+            0.8052,
+            0.8164,
+            0.8145
+          ]
+        },
+        "ood_U32_rep_overwritten_acc": {
+          "mean": 0.8506,
+          "std": 0.0551,
+          "per_seed": [
+            0.8789,
+            0.8857,
+            0.7871
+          ]
+        },
+        "ood_U32_rep_stale_err": {
+          "mean": 0.1234,
+          "std": 0.0514,
+          "per_seed": [
+            0.0967,
+            0.0908,
+            0.1826
+          ]
+        },
+        "ood_U32_rep_untouched_acc": {
+          "mean": 0.3467,
+          "std": 0.0471,
+          "per_seed": [
+            0.3906,
+            0.2969,
+            0.3525
+          ]
+        },
+        "ood_U32_rep_bal_acc": {
+          "mean": 0.5986,
+          "std": 0.0331,
+          "per_seed": [
+            0.6348,
+            0.5913,
+            0.5698
+          ]
+        },
+        "ood_U48_nonrep_overwritten_acc": {
+          "mean": 0.916,
+          "std": 0.0368,
+          "per_seed": [
+            0.9268,
+            0.9463,
+            0.875
+          ]
+        },
+        "ood_U48_nonrep_stale_err": {
+          "mean": 0.0612,
+          "std": 0.0314,
+          "per_seed": [
+            0.0498,
+            0.0371,
+            0.0967
+          ]
+        },
+        "ood_U48_nonrep_untouched_acc": {
+          "mean": 0.4131,
+          "std": 0.1235,
+          "per_seed": [
+            0.4814,
+            0.2705,
+            0.4873
+          ]
+        },
+        "ood_U48_nonrep_bal_acc": {
+          "mean": 0.6646,
+          "std": 0.05,
+          "per_seed": [
+            0.7041,
+            0.6084,
+            0.6812
+          ]
+        }
+      },
+      "so3_globe_qkv": {
+        "n_seeds": 3,
+        "params": 83368,
+        "d_ff": 120,
+        "id_U8_rep_overwritten_acc": {
+          "mean": 0.9538,
+          "std": 0.0073,
+          "per_seed": [
+            0.958,
+            0.958,
+            0.9453
+          ]
+        },
+        "id_U8_rep_stale_err": {
+          "mean": 0.028,
+          "std": 0.0056,
+          "per_seed": [
+            0.0264,
+            0.0234,
+            0.0342
+          ]
+        },
+        "id_U8_rep_untouched_acc": {
+          "mean": 0.8893,
+          "std": 0.0064,
+          "per_seed": [
+            0.8955,
+            0.8828,
+            0.8896
+          ]
+        },
+        "id_U8_rep_bal_acc": {
+          "mean": 0.9215,
+          "std": 0.0047,
+          "per_seed": [
+            0.9267,
+            0.9204,
+            0.9174
+          ]
+        },
+        "ood_U24_nonrep_overwritten_acc": {
+          "mean": 0.8503,
+          "std": 0.0324,
+          "per_seed": [
+            0.8223,
+            0.8857,
+            0.8428
+          ]
+        },
+        "ood_U24_nonrep_stale_err": {
+          "mean": 0.1224,
+          "std": 0.0357,
+          "per_seed": [
+            0.1592,
+            0.0879,
+            0.1201
+          ]
+        },
+        "ood_U24_nonrep_untouched_acc": {
+          "mean": 0.8412,
+          "std": 0.07,
+          "per_seed": [
+            0.9082,
+            0.8467,
+            0.7686
+          ]
+        },
+        "ood_U24_nonrep_bal_acc": {
+          "mean": 0.8457,
+          "std": 0.0347,
+          "per_seed": [
+            0.8653,
+            0.8662,
+            0.8057
+          ]
+        },
+        "ood_U32_nonrep_overwritten_acc": {
+          "mean": 0.8613,
+          "std": 0.0435,
+          "per_seed": [
+            0.8115,
+            0.8916,
+            0.8809
+          ]
+        },
+        "ood_U32_nonrep_stale_err": {
+          "mean": 0.1126,
+          "std": 0.0401,
+          "per_seed": [
+            0.1582,
+            0.083,
+            0.0967
+          ]
+        },
+        "ood_U32_nonrep_untouched_acc": {
+          "mean": 0.7656,
+          "std": 0.1175,
+          "per_seed": [
+            0.8779,
+            0.7754,
+            0.6436
+          ]
+        },
+        "ood_U32_nonrep_bal_acc": {
+          "mean": 0.8135,
+          "std": 0.0448,
+          "per_seed": [
+            0.8447,
+            0.8335,
+            0.7622
+          ]
+        },
+        "ood_U32_rep_overwritten_acc": {
+          "mean": 0.6947,
+          "std": 0.0633,
+          "per_seed": [
+            0.624,
+            0.7461,
+            0.7139
+          ]
+        },
+        "ood_U32_rep_stale_err": {
+          "mean": 0.2572,
+          "std": 0.0596,
+          "per_seed": [
+            0.3242,
+            0.21,
+            0.2373
+          ]
+        },
+        "ood_U32_rep_untouched_acc": {
+          "mean": 0.627,
+          "std": 0.0817,
+          "per_seed": [
+            0.5518,
+            0.6152,
+            0.7139
+          ]
+        },
+        "ood_U32_rep_bal_acc": {
+          "mean": 0.6608,
+          "std": 0.0653,
+          "per_seed": [
+            0.5879,
+            0.6806,
+            0.7139
+          ]
+        },
+        "ood_U48_nonrep_overwritten_acc": {
+          "mean": 0.7614,
+          "std": 0.0453,
+          "per_seed": [
+            0.7129,
+            0.8027,
+            0.7686
+          ]
+        },
+        "ood_U48_nonrep_stale_err": {
+          "mean": 0.2031,
+          "std": 0.0435,
+          "per_seed": [
+            0.25,
+            0.1641,
+            0.1953
+          ]
+        },
+        "ood_U48_nonrep_untouched_acc": {
+          "mean": 0.5843,
+          "std": 0.1416,
+          "per_seed": [
+            0.6377,
+            0.6914,
+            0.4238
+          ]
+        },
+        "ood_U48_nonrep_bal_acc": {
+          "mean": 0.6728,
+          "std": 0.0754,
+          "per_seed": [
+            0.6753,
+            0.747,
+            0.5962
+          ]
+        }
+      },
+      "so4_twin_qkv": {
+        "n_seeds": 3,
+        "params": 83208,
+        "d_ff": 95,
+        "id_U8_rep_overwritten_acc": {
+          "mean": 0.9421,
+          "std": 0.0073,
+          "per_seed": [
+            0.9492,
+            0.9424,
+            0.9346
+          ]
+        },
+        "id_U8_rep_stale_err": {
+          "mean": 0.0397,
+          "std": 0.0071,
+          "per_seed": [
+            0.0352,
+            0.0361,
+            0.0479
+          ]
+        },
+        "id_U8_rep_untouched_acc": {
+          "mean": 0.889,
+          "std": 0.0156,
+          "per_seed": [
+            0.8965,
+            0.8711,
+            0.8994
+          ]
+        },
+        "id_U8_rep_bal_acc": {
+          "mean": 0.9155,
+          "std": 0.0082,
+          "per_seed": [
+            0.9228,
+            0.9067,
+            0.917
+          ]
+        },
+        "ood_U24_nonrep_overwritten_acc": {
+          "mean": 0.9092,
+          "std": 0.0398,
+          "per_seed": [
+            0.9336,
+            0.9307,
+            0.8633
+          ]
+        },
+        "ood_U24_nonrep_stale_err": {
+          "mean": 0.0694,
+          "std": 0.0355,
+          "per_seed": [
+            0.0498,
+            0.0479,
+            0.1104
+          ]
+        },
+        "ood_U24_nonrep_untouched_acc": {
+          "mean": 0.7669,
+          "std": 0.0384,
+          "per_seed": [
+            0.7861,
+            0.7227,
+            0.792
+          ]
+        },
+        "ood_U24_nonrep_bal_acc": {
+          "mean": 0.8381,
+          "std": 0.0189,
+          "per_seed": [
+            0.8599,
+            0.8267,
+            0.8276
+          ]
+        },
+        "ood_U32_nonrep_overwritten_acc": {
+          "mean": 0.9365,
+          "std": 0.0161,
+          "per_seed": [
+            0.9375,
+            0.9521,
+            0.9199
+          ]
+        },
+        "ood_U32_nonrep_stale_err": {
+          "mean": 0.0462,
+          "std": 0.0133,
+          "per_seed": [
+            0.0439,
+            0.0342,
+            0.0605
+          ]
+        },
+        "ood_U32_nonrep_untouched_acc": {
+          "mean": 0.6996,
+          "std": 0.1074,
+          "per_seed": [
+            0.7725,
+            0.75,
+            0.5762
+          ]
+        },
+        "ood_U32_nonrep_bal_acc": {
+          "mean": 0.818,
+          "std": 0.0606,
+          "per_seed": [
+            0.855,
+            0.851,
+            0.7481
+          ]
+        },
+        "ood_U32_rep_overwritten_acc": {
+          "mean": 0.8343,
+          "std": 0.0171,
+          "per_seed": [
+            0.8486,
+            0.8389,
+            0.8154
+          ]
+        },
+        "ood_U32_rep_stale_err": {
+          "mean": 0.1361,
+          "std": 0.0172,
+          "per_seed": [
+            0.1221,
+            0.1309,
+            0.1553
+          ]
+        },
+        "ood_U32_rep_untouched_acc": {
+          "mean": 0.4189,
+          "std": 0.0322,
+          "per_seed": [
+            0.417,
+            0.3877,
+            0.4521
+          ]
+        },
+        "ood_U32_rep_bal_acc": {
+          "mean": 0.6266,
+          "std": 0.0116,
+          "per_seed": [
+            0.6328,
+            0.6133,
+            0.6338
+          ]
+        },
+        "ood_U48_nonrep_overwritten_acc": {
+          "mean": 0.9144,
+          "std": 0.0059,
+          "per_seed": [
+            0.915,
+            0.9199,
+            0.9082
+          ]
+        },
+        "ood_U48_nonrep_stale_err": {
+          "mean": 0.0654,
+          "std": 0.0085,
+          "per_seed": [
+            0.0596,
+            0.0615,
+            0.0752
+          ]
+        },
+        "ood_U48_nonrep_untouched_acc": {
+          "mean": 0.403,
+          "std": 0.0729,
+          "per_seed": [
+            0.4639,
+            0.4229,
+            0.3223
+          ]
+        },
+        "ood_U48_nonrep_bal_acc": {
+          "mean": 0.6587,
+          "std": 0.0387,
+          "per_seed": [
+            0.6895,
+            0.6714,
+            0.6152
+          ]
+        }
+      }
+    }
+  },
+  "runs": [
+    {
+      "task": "pole_overwrite",
+      "arm": "standard_rope",
+      "seed": 0,
+      "n_heads": 1,
+      "d_ff": 160,
+      "params": 83264,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 316.23,
+      "loss_curve": [
+        3.4941,
+        1.1776,
+        0.8147,
+        0.5739,
+        0.7354,
+        0.6299,
+        0.597,
+        0.5619,
+        0.5181,
+        0.4984
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.9609,
+        "id_U8_rep_stale_err": 0.0176,
+        "id_U8_rep_untouched_acc": 0.8613,
+        "id_U8_rep_bal_acc": 0.9111,
+        "ood_U24_nonrep_overwritten_acc": 0.7793,
+        "ood_U24_nonrep_stale_err": 0.1982,
+        "ood_U24_nonrep_untouched_acc": 0.2461,
+        "ood_U24_nonrep_bal_acc": 0.5127,
+        "ood_U32_nonrep_overwritten_acc": 0.7803,
+        "ood_U32_nonrep_stale_err": 0.1973,
+        "ood_U32_nonrep_untouched_acc": 0.1182,
+        "ood_U32_nonrep_bal_acc": 0.4492,
+        "ood_U32_rep_overwritten_acc": 0.0938,
+        "ood_U32_rep_stale_err": 0.417,
+        "ood_U32_rep_untouched_acc": 0.0137,
+        "ood_U32_rep_bal_acc": 0.0537,
+        "ood_U48_nonrep_overwritten_acc": 0.1191,
+        "ood_U48_nonrep_stale_err": 0.4756,
+        "ood_U48_nonrep_untouched_acc": 0.0244,
+        "ood_U48_nonrep_bal_acc": 0.0717
+      },
+      "gate_stats": {}
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "standard_rope",
+      "seed": 1,
+      "n_heads": 1,
+      "d_ff": 160,
+      "params": 83264,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 315.38,
+      "loss_curve": [
+        3.4698,
+        2.7349,
+        3.5595,
+        3.7406,
+        3.9577,
+        3.9041,
+        3.8665,
+        3.8342,
+        3.8167,
+        3.7962
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.0156,
+        "id_U8_rep_stale_err": 0.1787,
+        "id_U8_rep_untouched_acc": 0.1016,
+        "id_U8_rep_bal_acc": 0.0586,
+        "ood_U24_nonrep_overwritten_acc": 0.0127,
+        "ood_U24_nonrep_stale_err": 0.29,
+        "ood_U24_nonrep_untouched_acc": 0.0146,
+        "ood_U24_nonrep_bal_acc": 0.0136,
+        "ood_U32_nonrep_overwritten_acc": 0.0127,
+        "ood_U32_nonrep_stale_err": 0.3164,
+        "ood_U32_nonrep_untouched_acc": 0.0166,
+        "ood_U32_nonrep_bal_acc": 0.0146,
+        "ood_U32_rep_overwritten_acc": 0.0127,
+        "ood_U32_rep_stale_err": 0.2637,
+        "ood_U32_rep_untouched_acc": 0.0176,
+        "ood_U32_rep_bal_acc": 0.0152,
+        "ood_U48_nonrep_overwritten_acc": 0.0098,
+        "ood_U48_nonrep_stale_err": 0.418,
+        "ood_U48_nonrep_untouched_acc": 0.0195,
+        "ood_U48_nonrep_bal_acc": 0.0146
+      },
+      "gate_stats": {}
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "standard_rope",
+      "seed": 2,
+      "n_heads": 1,
+      "d_ff": 160,
+      "params": 83264,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 315.83,
+      "loss_curve": [
+        3.4909,
+        2.7178,
+        3.5926,
+        3.7149,
+        3.9504,
+        3.9014,
+        3.8618,
+        3.8452,
+        3.8248,
+        3.8078
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.0205,
+        "id_U8_rep_stale_err": 0.165,
+        "id_U8_rep_untouched_acc": 0.0967,
+        "id_U8_rep_bal_acc": 0.0586,
+        "ood_U24_nonrep_overwritten_acc": 0.0146,
+        "ood_U24_nonrep_stale_err": 0.2793,
+        "ood_U24_nonrep_untouched_acc": 0.0156,
+        "ood_U24_nonrep_bal_acc": 0.0151,
+        "ood_U32_nonrep_overwritten_acc": 0.0098,
+        "ood_U32_nonrep_stale_err": 0.3301,
+        "ood_U32_nonrep_untouched_acc": 0.0186,
+        "ood_U32_nonrep_bal_acc": 0.0142,
+        "ood_U32_rep_overwritten_acc": 0.0127,
+        "ood_U32_rep_stale_err": 0.2627,
+        "ood_U32_rep_untouched_acc": 0.0176,
+        "ood_U32_rep_bal_acc": 0.0152,
+        "ood_U48_nonrep_overwritten_acc": 0.0098,
+        "ood_U48_nonrep_stale_err": 0.3975,
+        "ood_U48_nonrep_untouched_acc": 0.0186,
+        "ood_U48_nonrep_bal_acc": 0.0142
+      },
+      "gate_stats": {}
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "paper1_so2_helical",
+      "seed": 0,
+      "n_heads": 1,
+      "d_ff": 128,
+      "params": 83270,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 427.67,
+      "loss_curve": [
+        3.2774,
+        0.3786,
+        0.9818,
+        0.6297,
+        0.7729,
+        0.69,
+        0.6602,
+        0.6084,
+        0.5638,
+        0.5087
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.96,
+        "id_U8_rep_stale_err": 0.0166,
+        "id_U8_rep_untouched_acc": 0.8545,
+        "id_U8_rep_bal_acc": 0.9073,
+        "ood_U24_nonrep_overwritten_acc": 0.249,
+        "ood_U24_nonrep_stale_err": 0.6641,
+        "ood_U24_nonrep_untouched_acc": 0.7139,
+        "ood_U24_nonrep_bal_acc": 0.4814,
+        "ood_U32_nonrep_overwritten_acc": 0.1172,
+        "ood_U32_nonrep_stale_err": 0.7217,
+        "ood_U32_nonrep_untouched_acc": 0.6406,
+        "ood_U32_nonrep_bal_acc": 0.3789,
+        "ood_U32_rep_overwritten_acc": 0.5918,
+        "ood_U32_rep_stale_err": 0.333,
+        "ood_U32_rep_untouched_acc": 0.4717,
+        "ood_U32_rep_bal_acc": 0.5317,
+        "ood_U48_nonrep_overwritten_acc": 0.0059,
+        "ood_U48_nonrep_stale_err": 0.6973,
+        "ood_U48_nonrep_untouched_acc": 0.3887,
+        "ood_U48_nonrep_bal_acc": 0.1973
+      },
+      "gate_stats": {
+        "L0_lams": [
+          0.0147
+        ],
+        "L1_lams": [
+          0.0106
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "paper1_so2_helical",
+      "seed": 1,
+      "n_heads": 1,
+      "d_ff": 128,
+      "params": 83270,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 430.13,
+      "loss_curve": [
+        3.2353,
+        0.3495,
+        0.8977,
+        0.6046,
+        0.7401,
+        0.6706,
+        0.5882,
+        0.5081,
+        0.4932,
+        0.4512
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.9619,
+        "id_U8_rep_stale_err": 0.0186,
+        "id_U8_rep_untouched_acc": 0.8662,
+        "id_U8_rep_bal_acc": 0.9141,
+        "ood_U24_nonrep_overwritten_acc": 0.0303,
+        "ood_U24_nonrep_stale_err": 0.6934,
+        "ood_U24_nonrep_untouched_acc": 0.7832,
+        "ood_U24_nonrep_bal_acc": 0.4068,
+        "ood_U32_nonrep_overwritten_acc": 0.0137,
+        "ood_U32_nonrep_stale_err": 0.6357,
+        "ood_U32_nonrep_untouched_acc": 0.7373,
+        "ood_U32_nonrep_bal_acc": 0.3755,
+        "ood_U32_rep_overwritten_acc": 0.0371,
+        "ood_U32_rep_stale_err": 0.6582,
+        "ood_U32_rep_untouched_acc": 0.3086,
+        "ood_U32_rep_bal_acc": 0.1729,
+        "ood_U48_nonrep_overwritten_acc": 0.0078,
+        "ood_U48_nonrep_stale_err": 0.6846,
+        "ood_U48_nonrep_untouched_acc": 0.2607,
+        "ood_U48_nonrep_bal_acc": 0.1342
+      },
+      "gate_stats": {
+        "L0_lams": [
+          0.0134
+        ],
+        "L1_lams": [
+          0.0107
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "paper1_so2_helical",
+      "seed": 2,
+      "n_heads": 1,
+      "d_ff": 128,
+      "params": 83270,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 431.92,
+      "loss_curve": [
+        3.1781,
+        0.3441,
+        0.9445,
+        0.624,
+        0.7567,
+        0.7026,
+        0.605,
+        0.5825,
+        0.5087,
+        0.4832
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.9512,
+        "id_U8_rep_stale_err": 0.0342,
+        "id_U8_rep_untouched_acc": 0.8799,
+        "id_U8_rep_bal_acc": 0.9156,
+        "ood_U24_nonrep_overwritten_acc": 0.2764,
+        "ood_U24_nonrep_stale_err": 0.6455,
+        "ood_U24_nonrep_untouched_acc": 0.6641,
+        "ood_U24_nonrep_bal_acc": 0.4703,
+        "ood_U32_nonrep_overwritten_acc": 0.2021,
+        "ood_U32_nonrep_stale_err": 0.6523,
+        "ood_U32_nonrep_untouched_acc": 0.5371,
+        "ood_U32_nonrep_bal_acc": 0.3696,
+        "ood_U32_rep_overwritten_acc": 0.4043,
+        "ood_U32_rep_stale_err": 0.5186,
+        "ood_U32_rep_untouched_acc": 0.3271,
+        "ood_U32_rep_bal_acc": 0.3657,
+        "ood_U48_nonrep_overwritten_acc": 0.0098,
+        "ood_U48_nonrep_stale_err": 0.6982,
+        "ood_U48_nonrep_untouched_acc": 0.3994,
+        "ood_U48_nonrep_bal_acc": 0.2046
+      },
+      "gate_stats": {
+        "L0_lams": [
+          0.0148
+        ],
+        "L1_lams": [
+          0.0104
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "so4_qk_only",
+      "seed": 0,
+      "n_heads": 1,
+      "d_ff": 95,
+      "params": 83208,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 1593.83,
+      "loss_curve": [
+        3.5039,
+        2.765,
+        3.6582,
+        3.6259,
+        1.6113,
+        0.7593,
+        0.6524,
+        0.5766,
+        0.5088,
+        0.4782
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.9531,
+        "id_U8_rep_stale_err": 0.0225,
+        "id_U8_rep_untouched_acc": 0.8457,
+        "id_U8_rep_bal_acc": 0.8994,
+        "ood_U24_nonrep_overwritten_acc": 0.9492,
+        "ood_U24_nonrep_stale_err": 0.0254,
+        "ood_U24_nonrep_untouched_acc": 0.5127,
+        "ood_U24_nonrep_bal_acc": 0.7309,
+        "ood_U32_nonrep_overwritten_acc": 0.9668,
+        "ood_U32_nonrep_stale_err": 0.0137,
+        "ood_U32_nonrep_untouched_acc": 0.4473,
+        "ood_U32_nonrep_bal_acc": 0.707,
+        "ood_U32_rep_overwritten_acc": 0.876,
+        "ood_U32_rep_stale_err": 0.0801,
+        "ood_U32_rep_untouched_acc": 0.0645,
+        "ood_U32_rep_bal_acc": 0.4703,
+        "ood_U48_nonrep_overwritten_acc": 0.9502,
+        "ood_U48_nonrep_stale_err": 0.0234,
+        "ood_U48_nonrep_untouched_acc": 0.0518,
+        "ood_U48_nonrep_bal_acc": 0.501
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.162
+        ],
+        "L0_lams": [
+          0.0324
+        ],
+        "L1_eps": [
+          0.014
+        ],
+        "L1_lams": [
+          0.0068
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "so4_qk_only",
+      "seed": 1,
+      "n_heads": 1,
+      "d_ff": 95,
+      "params": 83208,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 1604.18,
+      "loss_curve": [
+        3.5149,
+        2.7671,
+        3.6379,
+        3.3827,
+        1.2217,
+        0.7538,
+        0.6466,
+        0.5595,
+        0.5234,
+        0.4647
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.9512,
+        "id_U8_rep_stale_err": 0.0264,
+        "id_U8_rep_untouched_acc": 0.8779,
+        "id_U8_rep_bal_acc": 0.9145,
+        "ood_U24_nonrep_overwritten_acc": 0.9287,
+        "ood_U24_nonrep_stale_err": 0.0449,
+        "ood_U24_nonrep_untouched_acc": 0.6074,
+        "ood_U24_nonrep_bal_acc": 0.7681,
+        "ood_U32_nonrep_overwritten_acc": 0.9717,
+        "ood_U32_nonrep_stale_err": 0.0137,
+        "ood_U32_nonrep_untouched_acc": 0.4502,
+        "ood_U32_nonrep_bal_acc": 0.7109,
+        "ood_U32_rep_overwritten_acc": 0.8906,
+        "ood_U32_rep_stale_err": 0.0889,
+        "ood_U32_rep_untouched_acc": 0.1982,
+        "ood_U32_rep_bal_acc": 0.5444,
+        "ood_U48_nonrep_overwritten_acc": 0.9482,
+        "ood_U48_nonrep_stale_err": 0.0312,
+        "ood_U48_nonrep_untouched_acc": 0.2109,
+        "ood_U48_nonrep_bal_acc": 0.5796
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.166
+        ],
+        "L0_lams": [
+          0.0297
+        ],
+        "L1_eps": [
+          0.014
+        ],
+        "L1_lams": [
+          0.007
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "so4_qk_only",
+      "seed": 2,
+      "n_heads": 1,
+      "d_ff": 95,
+      "params": 83208,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 1611.9,
+      "loss_curve": [
+        3.4827,
+        2.7648,
+        3.706,
+        3.8113,
+        3.7117,
+        2.554,
+        0.8686,
+        0.6664,
+        0.5832,
+        0.5538
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.9336,
+        "id_U8_rep_stale_err": 0.0391,
+        "id_U8_rep_untouched_acc": 0.8926,
+        "id_U8_rep_bal_acc": 0.9131,
+        "ood_U24_nonrep_overwritten_acc": 0.8818,
+        "ood_U24_nonrep_stale_err": 0.0918,
+        "ood_U24_nonrep_untouched_acc": 0.1797,
+        "ood_U24_nonrep_bal_acc": 0.5308,
+        "ood_U32_nonrep_overwritten_acc": 0.9219,
+        "ood_U32_nonrep_stale_err": 0.0566,
+        "ood_U32_nonrep_untouched_acc": 0.1719,
+        "ood_U32_nonrep_bal_acc": 0.5469,
+        "ood_U32_rep_overwritten_acc": 0.8018,
+        "ood_U32_rep_stale_err": 0.1719,
+        "ood_U32_rep_untouched_acc": 0.0605,
+        "ood_U32_rep_bal_acc": 0.4311,
+        "ood_U48_nonrep_overwritten_acc": 0.9004,
+        "ood_U48_nonrep_stale_err": 0.0771,
+        "ood_U48_nonrep_untouched_acc": 0.0576,
+        "ood_U48_nonrep_bal_acc": 0.479
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.125
+        ],
+        "L0_lams": [
+          0.0348
+        ],
+        "L1_eps": [
+          0.011
+        ],
+        "L1_lams": [
+          0.007
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "su2_left_qkv",
+      "seed": 0,
+      "n_heads": 1,
+      "d_ff": 120,
+      "params": 83368,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 1076.69,
+      "loss_curve": [
+        3.425,
+        0.4082,
+        0.9526,
+        0.5821,
+        0.6608,
+        0.5705,
+        0.5189,
+        0.4892,
+        0.4473,
+        0.4218
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.957,
+        "id_U8_rep_stale_err": 0.0264,
+        "id_U8_rep_untouched_acc": 0.8789,
+        "id_U8_rep_bal_acc": 0.918,
+        "ood_U24_nonrep_overwritten_acc": 0.9326,
+        "ood_U24_nonrep_stale_err": 0.0449,
+        "ood_U24_nonrep_untouched_acc": 0.7256,
+        "ood_U24_nonrep_bal_acc": 0.8291,
+        "ood_U32_nonrep_overwritten_acc": 0.96,
+        "ood_U32_nonrep_stale_err": 0.0254,
+        "ood_U32_nonrep_untouched_acc": 0.6504,
+        "ood_U32_nonrep_bal_acc": 0.8052,
+        "ood_U32_rep_overwritten_acc": 0.8789,
+        "ood_U32_rep_stale_err": 0.0967,
+        "ood_U32_rep_untouched_acc": 0.3906,
+        "ood_U32_rep_bal_acc": 0.6348,
+        "ood_U48_nonrep_overwritten_acc": 0.9268,
+        "ood_U48_nonrep_stale_err": 0.0498,
+        "ood_U48_nonrep_untouched_acc": 0.4814,
+        "ood_U48_nonrep_bal_acc": 0.7041
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.229
+        ],
+        "L0_lams": [
+          0.0165
+        ],
+        "L1_eps": [
+          0.024
+        ],
+        "L1_lams": [
+          0.008
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "su2_left_qkv",
+      "seed": 1,
+      "n_heads": 1,
+      "d_ff": 120,
+      "params": 83368,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 1081.56,
+      "loss_curve": [
+        3.1256,
+        0.3059,
+        0.9366,
+        0.5869,
+        0.6664,
+        0.5863,
+        0.5188,
+        0.4556,
+        0.4413,
+        0.413
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.9551,
+        "id_U8_rep_stale_err": 0.0254,
+        "id_U8_rep_untouched_acc": 0.874,
+        "id_U8_rep_bal_acc": 0.9145,
+        "ood_U24_nonrep_overwritten_acc": 0.9365,
+        "ood_U24_nonrep_stale_err": 0.0439,
+        "ood_U24_nonrep_untouched_acc": 0.6328,
+        "ood_U24_nonrep_bal_acc": 0.7847,
+        "ood_U32_nonrep_overwritten_acc": 0.9658,
+        "ood_U32_nonrep_stale_err": 0.0195,
+        "ood_U32_nonrep_untouched_acc": 0.667,
+        "ood_U32_nonrep_bal_acc": 0.8164,
+        "ood_U32_rep_overwritten_acc": 0.8857,
+        "ood_U32_rep_stale_err": 0.0908,
+        "ood_U32_rep_untouched_acc": 0.2969,
+        "ood_U32_rep_bal_acc": 0.5913,
+        "ood_U48_nonrep_overwritten_acc": 0.9463,
+        "ood_U48_nonrep_stale_err": 0.0371,
+        "ood_U48_nonrep_untouched_acc": 0.2705,
+        "ood_U48_nonrep_bal_acc": 0.6084
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.223
+        ],
+        "L0_lams": [
+          0.0135
+        ],
+        "L1_eps": [
+          0.026
+        ],
+        "L1_lams": [
+          0.0076
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "su2_left_qkv",
+      "seed": 2,
+      "n_heads": 1,
+      "d_ff": 120,
+      "params": 83368,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 1082.76,
+      "loss_curve": [
+        3.4956,
+        0.5746,
+        0.9767,
+        0.6017,
+        0.6671,
+        0.6055,
+        0.5204,
+        0.4977,
+        0.4427,
+        0.4223
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.9385,
+        "id_U8_rep_stale_err": 0.043,
+        "id_U8_rep_untouched_acc": 0.8916,
+        "id_U8_rep_bal_acc": 0.915,
+        "ood_U24_nonrep_overwritten_acc": 0.8975,
+        "ood_U24_nonrep_stale_err": 0.0811,
+        "ood_U24_nonrep_untouched_acc": 0.7031,
+        "ood_U24_nonrep_bal_acc": 0.8003,
+        "ood_U32_nonrep_overwritten_acc": 0.9189,
+        "ood_U32_nonrep_stale_err": 0.0596,
+        "ood_U32_nonrep_untouched_acc": 0.71,
+        "ood_U32_nonrep_bal_acc": 0.8145,
+        "ood_U32_rep_overwritten_acc": 0.7871,
+        "ood_U32_rep_stale_err": 0.1826,
+        "ood_U32_rep_untouched_acc": 0.3525,
+        "ood_U32_rep_bal_acc": 0.5698,
+        "ood_U48_nonrep_overwritten_acc": 0.875,
+        "ood_U48_nonrep_stale_err": 0.0967,
+        "ood_U48_nonrep_untouched_acc": 0.4873,
+        "ood_U48_nonrep_bal_acc": 0.6812
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.221
+        ],
+        "L0_lams": [
+          0.0171
+        ],
+        "L1_eps": [
+          0.025
+        ],
+        "L1_lams": [
+          0.0078
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "so3_globe_qkv",
+      "seed": 0,
+      "n_heads": 1,
+      "d_ff": 120,
+      "params": 83368,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 1301.84,
+      "loss_curve": [
+        3.584,
+        1.6431,
+        0.98,
+        0.5926,
+        0.6677,
+        0.5844,
+        0.5172,
+        0.4775,
+        0.4302,
+        0.4088
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.958,
+        "id_U8_rep_stale_err": 0.0264,
+        "id_U8_rep_untouched_acc": 0.8955,
+        "id_U8_rep_bal_acc": 0.9267,
+        "ood_U24_nonrep_overwritten_acc": 0.8223,
+        "ood_U24_nonrep_stale_err": 0.1592,
+        "ood_U24_nonrep_untouched_acc": 0.9082,
+        "ood_U24_nonrep_bal_acc": 0.8653,
+        "ood_U32_nonrep_overwritten_acc": 0.8115,
+        "ood_U32_nonrep_stale_err": 0.1582,
+        "ood_U32_nonrep_untouched_acc": 0.8779,
+        "ood_U32_nonrep_bal_acc": 0.8447,
+        "ood_U32_rep_overwritten_acc": 0.624,
+        "ood_U32_rep_stale_err": 0.3242,
+        "ood_U32_rep_untouched_acc": 0.5518,
+        "ood_U32_rep_bal_acc": 0.5879,
+        "ood_U48_nonrep_overwritten_acc": 0.7129,
+        "ood_U48_nonrep_stale_err": 0.25,
+        "ood_U48_nonrep_untouched_acc": 0.6377,
+        "ood_U48_nonrep_bal_acc": 0.6753
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.144
+        ],
+        "L0_lams": [
+          0.0179
+        ],
+        "L1_eps": [
+          0.018
+        ],
+        "L1_lams": [
+          0.0073
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "so3_globe_qkv",
+      "seed": 1,
+      "n_heads": 1,
+      "d_ff": 120,
+      "params": 83368,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 1040.38,
+      "loss_curve": [
+        3.3282,
+        0.378,
+        0.8567,
+        0.5473,
+        0.6354,
+        0.576,
+        0.5162,
+        0.4536,
+        0.4367,
+        0.4048
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.958,
+        "id_U8_rep_stale_err": 0.0234,
+        "id_U8_rep_untouched_acc": 0.8828,
+        "id_U8_rep_bal_acc": 0.9204,
+        "ood_U24_nonrep_overwritten_acc": 0.8857,
+        "ood_U24_nonrep_stale_err": 0.0879,
+        "ood_U24_nonrep_untouched_acc": 0.8467,
+        "ood_U24_nonrep_bal_acc": 0.8662,
+        "ood_U32_nonrep_overwritten_acc": 0.8916,
+        "ood_U32_nonrep_stale_err": 0.083,
+        "ood_U32_nonrep_untouched_acc": 0.7754,
+        "ood_U32_nonrep_bal_acc": 0.8335,
+        "ood_U32_rep_overwritten_acc": 0.7461,
+        "ood_U32_rep_stale_err": 0.21,
+        "ood_U32_rep_untouched_acc": 0.6152,
+        "ood_U32_rep_bal_acc": 0.6806,
+        "ood_U48_nonrep_overwritten_acc": 0.8027,
+        "ood_U48_nonrep_stale_err": 0.1641,
+        "ood_U48_nonrep_untouched_acc": 0.6914,
+        "ood_U48_nonrep_bal_acc": 0.747
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.188
+        ],
+        "L0_lams": [
+          0.0134
+        ],
+        "L1_eps": [
+          0.022
+        ],
+        "L1_lams": [
+          0.0074
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "so3_globe_qkv",
+      "seed": 2,
+      "n_heads": 1,
+      "d_ff": 120,
+      "params": 83368,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 1009.09,
+      "loss_curve": [
+        3.4409,
+        0.4127,
+        0.9298,
+        0.5935,
+        0.6403,
+        0.5915,
+        0.5188,
+        0.4883,
+        0.4329,
+        0.4129
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.9453,
+        "id_U8_rep_stale_err": 0.0342,
+        "id_U8_rep_untouched_acc": 0.8896,
+        "id_U8_rep_bal_acc": 0.9174,
+        "ood_U24_nonrep_overwritten_acc": 0.8428,
+        "ood_U24_nonrep_stale_err": 0.1201,
+        "ood_U24_nonrep_untouched_acc": 0.7686,
+        "ood_U24_nonrep_bal_acc": 0.8057,
+        "ood_U32_nonrep_overwritten_acc": 0.8809,
+        "ood_U32_nonrep_stale_err": 0.0967,
+        "ood_U32_nonrep_untouched_acc": 0.6436,
+        "ood_U32_nonrep_bal_acc": 0.7622,
+        "ood_U32_rep_overwritten_acc": 0.7139,
+        "ood_U32_rep_stale_err": 0.2373,
+        "ood_U32_rep_untouched_acc": 0.7139,
+        "ood_U32_rep_bal_acc": 0.7139,
+        "ood_U48_nonrep_overwritten_acc": 0.7686,
+        "ood_U48_nonrep_stale_err": 0.1953,
+        "ood_U48_nonrep_untouched_acc": 0.4238,
+        "ood_U48_nonrep_bal_acc": 0.5962
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.187
+        ],
+        "L0_lams": [
+          0.0152
+        ],
+        "L1_eps": [
+          0.02
+        ],
+        "L1_lams": [
+          0.0076
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "so4_twin_qkv",
+      "seed": 0,
+      "n_heads": 1,
+      "d_ff": 95,
+      "params": 83208,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 1218.67,
+      "loss_curve": [
+        3.3005,
+        0.3511,
+        0.8519,
+        0.5553,
+        0.6226,
+        0.5538,
+        0.5062,
+        0.4756,
+        0.4312,
+        0.4077
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.9492,
+        "id_U8_rep_stale_err": 0.0352,
+        "id_U8_rep_untouched_acc": 0.8965,
+        "id_U8_rep_bal_acc": 0.9228,
+        "ood_U24_nonrep_overwritten_acc": 0.9336,
+        "ood_U24_nonrep_stale_err": 0.0498,
+        "ood_U24_nonrep_untouched_acc": 0.7861,
+        "ood_U24_nonrep_bal_acc": 0.8599,
+        "ood_U32_nonrep_overwritten_acc": 0.9375,
+        "ood_U32_nonrep_stale_err": 0.0439,
+        "ood_U32_nonrep_untouched_acc": 0.7725,
+        "ood_U32_nonrep_bal_acc": 0.855,
+        "ood_U32_rep_overwritten_acc": 0.8486,
+        "ood_U32_rep_stale_err": 0.1221,
+        "ood_U32_rep_untouched_acc": 0.417,
+        "ood_U32_rep_bal_acc": 0.6328,
+        "ood_U48_nonrep_overwritten_acc": 0.915,
+        "ood_U48_nonrep_stale_err": 0.0596,
+        "ood_U48_nonrep_untouched_acc": 0.4639,
+        "ood_U48_nonrep_bal_acc": 0.6895
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.182
+        ],
+        "L0_lams": [
+          0.0132
+        ],
+        "L1_eps": [
+          0.02
+        ],
+        "L1_lams": [
+          0.0072
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "so4_twin_qkv",
+      "seed": 1,
+      "n_heads": 1,
+      "d_ff": 95,
+      "params": 83208,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 1167.27,
+      "loss_curve": [
+        3.2522,
+        0.3478,
+        0.8718,
+        0.5461,
+        0.6213,
+        0.5741,
+        0.5166,
+        0.4468,
+        0.4353,
+        0.3995
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.9424,
+        "id_U8_rep_stale_err": 0.0361,
+        "id_U8_rep_untouched_acc": 0.8711,
+        "id_U8_rep_bal_acc": 0.9067,
+        "ood_U24_nonrep_overwritten_acc": 0.9307,
+        "ood_U24_nonrep_stale_err": 0.0479,
+        "ood_U24_nonrep_untouched_acc": 0.7227,
+        "ood_U24_nonrep_bal_acc": 0.8267,
+        "ood_U32_nonrep_overwritten_acc": 0.9521,
+        "ood_U32_nonrep_stale_err": 0.0342,
+        "ood_U32_nonrep_untouched_acc": 0.75,
+        "ood_U32_nonrep_bal_acc": 0.851,
+        "ood_U32_rep_overwritten_acc": 0.8389,
+        "ood_U32_rep_stale_err": 0.1309,
+        "ood_U32_rep_untouched_acc": 0.3877,
+        "ood_U32_rep_bal_acc": 0.6133,
+        "ood_U48_nonrep_overwritten_acc": 0.9199,
+        "ood_U48_nonrep_stale_err": 0.0615,
+        "ood_U48_nonrep_untouched_acc": 0.4229,
+        "ood_U48_nonrep_bal_acc": 0.6714
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.18
+        ],
+        "L0_lams": [
+          0.0125
+        ],
+        "L1_eps": [
+          0.02
+        ],
+        "L1_lams": [
+          0.0072
+        ]
+      }
+    },
+    {
+      "task": "pole_overwrite",
+      "arm": "so4_twin_qkv",
+      "seed": 2,
+      "n_heads": 1,
+      "d_ff": 95,
+      "params": 83208,
+      "steps": 1500,
+      "batch_size": 64,
+      "elapsed_sec": 1065.51,
+      "loss_curve": [
+        3.2704,
+        0.3398,
+        0.8184,
+        0.5645,
+        0.6151,
+        0.5772,
+        0.4921,
+        0.4749,
+        0.4258,
+        0.4147
+      ],
+      "metrics": {
+        "id_U8_rep_overwritten_acc": 0.9346,
+        "id_U8_rep_stale_err": 0.0479,
+        "id_U8_rep_untouched_acc": 0.8994,
+        "id_U8_rep_bal_acc": 0.917,
+        "ood_U24_nonrep_overwritten_acc": 0.8633,
+        "ood_U24_nonrep_stale_err": 0.1104,
+        "ood_U24_nonrep_untouched_acc": 0.792,
+        "ood_U24_nonrep_bal_acc": 0.8276,
+        "ood_U32_nonrep_overwritten_acc": 0.9199,
+        "ood_U32_nonrep_stale_err": 0.0605,
+        "ood_U32_nonrep_untouched_acc": 0.5762,
+        "ood_U32_nonrep_bal_acc": 0.7481,
+        "ood_U32_rep_overwritten_acc": 0.8154,
+        "ood_U32_rep_stale_err": 0.1553,
+        "ood_U32_rep_untouched_acc": 0.4521,
+        "ood_U32_rep_bal_acc": 0.6338,
+        "ood_U48_nonrep_overwritten_acc": 0.9082,
+        "ood_U48_nonrep_stale_err": 0.0752,
+        "ood_U48_nonrep_untouched_acc": 0.3223,
+        "ood_U48_nonrep_bal_acc": 0.6152
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.175
+        ],
+        "L0_lams": [
+          0.0131
+        ],
+        "L1_eps": [
+          0.021
+        ],
+        "L1_lams": [
+          0.0072
+        ]
+      }
+    }
+  ]
+}
