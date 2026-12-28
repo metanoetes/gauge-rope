@@ -1,0 +1,416 @@
+{
+  "config": {
+    "tasks": [
+      "a5_compose"
+    ],
+    "arms": [
+      "graded_so2_so3_cay2_larmor",
+      "cope_baseline"
+    ],
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "steps": 2500,
+    "batch_size": 64,
+    "n_eval": 1024,
+    "d_model": 64,
+    "n_layers": 2,
+    "device": "cpu",
+    "workers": 6,
+    "out": "results/v11_stage1_larmor_cope_a5_3seed.json"
+  },
+  "total_wall_sec": 256.19,
+  "summary": {
+    "a5_compose": {
+      "graded_so2_so3_cay2_larmor": {
+        "n_seeds": 3,
+        "params": 83036,
+        "d_ff": 116,
+        "id_L16": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_seed": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "ood_L48": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_seed": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "ood_L96": {
+          "mean": 0.9987,
+          "std": 0.0023,
+          "per_seed": [
+            1.0,
+            1.0,
+            0.9961
+          ]
+        },
+        "ood_L192": {
+          "mean": 0.9375,
+          "std": 0.1065,
+          "per_seed": [
+            1.0,
+            0.998,
+            0.8145
+          ]
+        },
+        "ood_L48_fill96": {
+          "mean": 0.9987,
+          "std": 0.0015,
+          "per_seed": [
+            0.9971,
+            0.999,
+            1.0
+          ]
+        },
+        "L0_i_mag": {
+          "mean": 0.3133,
+          "std": 0.0825,
+          "per_seed": [
+            0.397,
+            0.232,
+            0.3109
+          ]
+        },
+        "L0_jk_nonabelian_mag": {
+          "mean": 0.2695,
+          "std": 0.0119,
+          "per_seed": [
+            0.2727,
+            0.2564,
+            0.2795
+          ]
+        }
+      },
+      "cope_baseline": {
+        "n_seeds": 3,
+        "params": 83008,
+        "d_ff": 128,
+        "id_L16": {
+          "mean": 0.0231,
+          "std": 0.0057,
+          "per_seed": [
+            0.0273,
+            0.0166,
+            0.0254
+          ]
+        },
+        "ood_L48": {
+          "mean": 0.0143,
+          "std": 0.0057,
+          "per_seed": [
+            0.0078,
+            0.0176,
+            0.0176
+          ]
+        },
+        "ood_L96": {
+          "mean": 0.0169,
+          "std": 0.0023,
+          "per_seed": [
+            0.0156,
+            0.0195,
+            0.0156
+          ]
+        },
+        "ood_L192": {
+          "mean": 0.0179,
+          "std": 0.0046,
+          "per_seed": [
+            0.0215,
+            0.0127,
+            0.0195
+          ]
+        },
+        "ood_L48_fill96": {
+          "mean": 0.0124,
+          "std": 0.0046,
+          "per_seed": [
+            0.0176,
+            0.0088,
+            0.0107
+          ]
+        }
+      }
+    }
+  },
+  "runs": [
+    {
+      "task": "a5_compose",
+      "arm": "graded_so2_so3_cay2_larmor",
+      "seed": 0,
+      "n_heads": 4,
+      "d_ff": 116,
+      "params": 83036,
+      "steps": 2500,
+      "batch_size": 64,
+      "elapsed_sec": 251.94,
+      "loss_curve": [
+        2.1406,
+        0.1318,
+        0.027,
+        0.0003,
+        0.0002,
+        0.0002,
+        0.0001,
+        0.0001,
+        0.0001,
+        0.0001
+      ],
+      "metrics": {
+        "id_L16": 1.0,
+        "ood_L48": 1.0,
+        "ood_L96": 1.0,
+        "ood_L192": 1.0,
+        "ood_L48_fill96": 0.9971,
+        "L0_i_mag": 0.397,
+        "L0_jk_nonabelian_mag": 0.2727
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.0,
+          0.0,
+          0.29,
+          0.813
+        ],
+        "L0_lams": [
+          0.0011,
+          0.0299,
+          0.0006,
+          0.0417
+        ],
+        "L1_eps": [
+          0.0,
+          0.0,
+          0.161,
+          0.835
+        ],
+        "L1_lams": [
+          0.0014,
+          0.0339,
+          0.0011,
+          0.0801
+        ]
+      }
+    },
+    {
+      "task": "a5_compose",
+      "arm": "graded_so2_so3_cay2_larmor",
+      "seed": 1,
+      "n_heads": 4,
+      "d_ff": 116,
+      "params": 83036,
+      "steps": 2500,
+      "batch_size": 64,
+      "elapsed_sec": 250.71,
+      "loss_curve": [
+        1.5928,
+        0.0601,
+        0.0673,
+        0.0303,
+        0.0146,
+        0.0039,
+        0.0004,
+        0.0001,
+        0.0001,
+        0.0001
+      ],
+      "metrics": {
+        "id_L16": 1.0,
+        "ood_L48": 1.0,
+        "ood_L96": 1.0,
+        "ood_L192": 0.998,
+        "ood_L48_fill96": 0.999,
+        "L0_i_mag": 0.232,
+        "L0_jk_nonabelian_mag": 0.2564
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.0,
+          0.0,
+          0.175,
+          0.768
+        ],
+        "L0_lams": [
+          0.0011,
+          0.0295,
+          0.0007,
+          0.0419
+        ],
+        "L1_eps": [
+          0.0,
+          0.0,
+          0.161,
+          0.842
+        ],
+        "L1_lams": [
+          0.0013,
+          0.032,
+          0.0013,
+          0.0684
+        ]
+      }
+    },
+    {
+      "task": "a5_compose",
+      "arm": "graded_so2_so3_cay2_larmor",
+      "seed": 2,
+      "n_heads": 4,
+      "d_ff": 116,
+      "params": 83036,
+      "steps": 2500,
+      "batch_size": 64,
+      "elapsed_sec": 252.69,
+      "loss_curve": [
+        2.1029,
+        0.0289,
+        0.0005,
+        0.0003,
+        0.0002,
+        0.0002,
+        0.0001,
+        0.0001,
+        0.0001,
+        0.0001
+      ],
+      "metrics": {
+        "id_L16": 1.0,
+        "ood_L48": 1.0,
+        "ood_L96": 0.9961,
+        "ood_L192": 0.8145,
+        "ood_L48_fill96": 1.0,
+        "L0_i_mag": 0.3109,
+        "L0_jk_nonabelian_mag": 0.2795
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.0,
+          0.0,
+          0.245,
+          0.802
+        ],
+        "L0_lams": [
+          0.0011,
+          0.0294,
+          0.0006,
+          0.0418
+        ],
+        "L1_eps": [
+          0.0,
+          0.0,
+          0.167,
+          0.833
+        ],
+        "L1_lams": [
+          0.0012,
+          0.0343,
+          0.001,
+          0.0636
+        ]
+      }
+    },
+    {
+      "task": "a5_compose",
+      "arm": "cope_baseline",
+      "seed": 0,
+      "n_heads": 4,
+      "d_ff": 128,
+      "params": 83008,
+      "steps": 2500,
+      "batch_size": 64,
+      "elapsed_sec": 158.54,
+      "loss_curve": [
+        3.1525,
+        2.5107,
+        2.2931,
+        2.2599,
+        1.9208,
+        1.9587,
+        1.7958,
+        1.8095,
+        1.7955,
+        1.7474
+      ],
+      "metrics": {
+        "id_L16": 0.0273,
+        "ood_L48": 0.0078,
+        "ood_L96": 0.0156,
+        "ood_L192": 0.0215,
+        "ood_L48_fill96": 0.0176
+      },
+      "gate_stats": {}
+    },
+    {
+      "task": "a5_compose",
+      "arm": "cope_baseline",
+      "seed": 1,
+      "n_heads": 4,
+      "d_ff": 128,
+      "params": 83008,
+      "steps": 2500,
+      "batch_size": 64,
+      "elapsed_sec": 156.74,
+      "loss_curve": [
+        3.2609,
+        2.4754,
+        2.3112,
+        2.1792,
+        2.0197,
+        1.8859,
+        1.7613,
+        1.813,
+        1.7318,
+        1.7742
+      ],
+      "metrics": {
+        "id_L16": 0.0166,
+        "ood_L48": 0.0176,
+        "ood_L96": 0.0195,
+        "ood_L192": 0.0127,
+        "ood_L48_fill96": 0.0088
+      },
+      "gate_stats": {}
+    },
+    {
+      "task": "a5_compose",
+      "arm": "cope_baseline",
+      "seed": 2,
+      "n_heads": 4,
+      "d_ff": 128,
+      "params": 83008,
+      "steps": 2500,
+      "batch_size": 64,
+      "elapsed_sec": 158.73,
+      "loss_curve": [
+        3.2931,
+        2.4917,
+        2.3701,
+        2.1032,
+        2.0315,
+        2.004,
+        1.6869,
+        1.8305,
+        1.6575,
+        1.7218
+      ],
+      "metrics": {
+        "id_L16": 0.0254,
+        "ood_L48": 0.0176,
+        "ood_L96": 0.0156,
+        "ood_L192": 0.0195,
+        "ood_L48_fill96": 0.0107
+      },
+      "gate_stats": {}
+    }
+  ]
+}
