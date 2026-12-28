@@ -441,6 +441,8 @@ class CausalGaugeAttentionArm(nn.Module):
         "per_block_so2_qkv",
         "graded_so2_so3_cay2",
         "graded_so2_so3_cay2_stab",
+        "graded_so2_so3_cay2_larmor",
+        "cope_baseline",
         "graded_124m_mixed",
         "graded_124m_nope_na",
         "graded_124m_pure_na",
@@ -550,18 +552,30 @@ class CausalGaugeAttentionArm(nn.Module):
             nn.init.normal_(self.omega_proj.weight, mean=0.0, std=0.15 / math.sqrt(d_model))
             self.omega_base = nn.Parameter(inv_freq.unsqueeze(0).expand(n_heads, self.n_planes).clone())
 
-        elif arm in ("graded_so2_so3_cay2", "graded_so2_so3_cay2_stab") or (
+        elif arm == "cope_baseline":
+            # Contextual Position Embedding (Golovneva et al., NeurIPS 2024):
+            # Per-head content-gated reverse cumulative causal positions p_ij = sum_{k=j}^i sigma(q_i . k_j / sqrt(d_h))
+            # linearly interpolated into learned position embeddings e[p_ij].
+            self.cope_npos_max = 64
+            self.cope_pos_emb = nn.Parameter(
+                torch.randn(1, n_heads, self.d_head, self.cope_npos_max) * 0.02
+            )
+
+        elif arm in ("graded_so2_so3_cay2", "graded_so2_so3_cay2_stab", "graded_so2_so3_cay2_larmor") or (
             arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na") and n_heads < 4
         ):
             # Role-Split Graded Fiber + Conformal Double-Cayley (quat_cayley2):
             # - When n_heads >= 2: first half of heads = pure Paper-1 Abelian SO(2) (hard-zero eps=0, full
             #   inv_freq spectrum, zero a_raw noise -> exact G4 bandpass!); second half = pure zero-base
             #   SO(3)+1 (omega_base == 0, zero Larmor precession, unattenuated O(1) quat_cayley2).
+            # - For graded_so2_so3_cay2_larmor: adds fixed positional base frequency omega_base = (0.5*theta_b, 0, 0)
+            #   to omega_na to empirically test Remark 1 (Larmor collapse back to U(1)).
             # - When n_heads == 1: intra-head block-graded (B4//4 Abelian SO(2) blocks with hard-zero eps=0
             #   + remaining 3*B4//4 pure zero-base SO(3)+1 blocks with quat_cayley2).
             # - For *_stab (and graded_124m_mixed fallback): slow non-Abelian head bounds damping via
             #   lam_slow_na = 0.002 * sigmoid(spiral_eta_slow) (init 0.0005) to prevent early decay drift.
-            self._cap_slow_na_lam = arm != "graded_so2_so3_cay2"
+            self._cap_slow_na_lam = arm not in ("graded_so2_so3_cay2", "graded_so2_so3_cay2_larmor")
+            self._use_larmor_base = arm == "graded_so2_so3_cay2_larmor"
             d_gate = max(8, d_model // n_heads) if n_heads >= 2 else max(16, (d_model // 2) // n_heads)
             self.ema_gate = EMANoveltyGate(d_model, n_heads, d_gate=d_gate, max_gamma=0.88)
 
@@ -800,7 +814,12 @@ class CausalGaugeAttentionArm(nn.Module):
 
     def get_epsilons(self) -> Optional[torch.Tensor]:
         if hasattr(self, "eps_logit"):
-            if self.arm in ("graded_so2_so3_cay2", "graded_so2_so3_cay2_stab", "graded_so2_so5_cay2") or (
+            if self.arm in (
+                "graded_so2_so3_cay2",
+                "graded_so2_so3_cay2_stab",
+                "graded_so2_so3_cay2_larmor",
+                "graded_so2_so5_cay2",
+            ) or (
                 self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na")
                 and self.graded_mode != "mixed_124m"
             ):
@@ -930,7 +949,27 @@ class CausalGaugeAttentionArm(nn.Module):
                 diag["spiral_lambdas"] = lambdas.detach()
                 diag["eps"] = torch.sigmoid(self.eps_logit).detach()
 
-        elif self.arm in ("graded_so2_so3_cay2", "graded_so2_so3_cay2_stab") or (
+        elif self.arm == "cope_baseline":
+            # Exact CoPE (Golovneva et al., NeurIPS 2024): O(T^2) reverse-cumulative gated causal position bias
+            scale = 1.0 / math.sqrt(Dh)
+            logits = torch.matmul(q, k.transpose(-2, -1)) * scale  # (B, H, T, T)
+            future_mask = torch.triu(torch.ones(T, T, device=x.device, dtype=torch.bool), diagonal=1)
+            gates = torch.sigmoid(logits).masked_fill(future_mask, 0.0)
+            pos = gates.flip(-1).cumsum(-1).flip(-1)
+            pos = pos.clamp(max=float(self.cope_npos_max - 1))
+            pos_ceil = pos.ceil().long()
+            pos_floor = pos.floor().long()
+            w_ceil = pos - pos_floor.to(pos.dtype)
+            w_floor = 1.0 - w_ceil
+            e_logits = torch.matmul(q, self.cope_pos_emb)  # (B, H, T, npos_max)
+            pos_bias = w_ceil * e_logits.gather(-1, pos_ceil) + w_floor * e_logits.gather(-1, pos_floor)
+            attn_logits = (logits + pos_bias).masked_fill(future_mask, float("-inf"))
+            attn_weights = F.softmax(attn_logits, dim=-1)
+            attn_out = torch.matmul(attn_weights, v)
+            if diag is not None:
+                diag["cope_pos_mean"] = pos.masked_fill(future_mask, 0.0).mean().detach()
+
+        elif self.arm in ("graded_so2_so3_cay2", "graded_so2_so3_cay2_stab", "graded_so2_so3_cay2_larmor") or (
             self.arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na")
             and self.graded_mode != "mixed_124m"
         ):
@@ -950,11 +989,15 @@ class CausalGaugeAttentionArm(nn.Module):
                 k_ab = apply_rotary(k[:, :H_ab], cos_ab, sin_ab)
                 v_ab = apply_rotary(v[:, :H_ab], cos_ab, -sin_ab)
 
-                # 2. Pure Zero-Base SO(3)+1 heads (H_ab..H-1): omega_base == 0, conformal quat_cayley2
+                # 2. Pure Zero-Base SO(3)+1 heads (H_ab..H-1): omega_base == 0 (or fixed Larmor base for ablation)
                 eps_na = torch.sigmoid(self.eps_logit).view(1, H_na, 1)
                 g_na = eps_na + (1.0 - eps_na) * g_ema[:, H_ab:]
                 a_na = self.omega_proj(x).view(B, T, H_na, B4, 3).permute(0, 2, 1, 3, 4)
                 omega_na = g_na.unsqueeze(-1).unsqueeze(-1) * a_na
+                if getattr(self, "_use_larmor_base", False):
+                    larmor_base = torch.zeros((1, 1, 1, B4, 3), device=x.device, dtype=omega_na.dtype)
+                    larmor_base[..., 0] = 0.5 * self.inv_freq[0::2].to(omega_na.dtype).view(1, 1, 1, B4)
+                    omega_na = omega_na + larmor_base
                 u_na = quat_cayley2(omega_na)
                 g_l = parallel_quat_scan(u_na)
                 g_l_inv = quat_conj(g_l)
@@ -996,6 +1039,10 @@ class CausalGaugeAttentionArm(nn.Module):
                 g_na = eps_na + (1.0 - eps_na) * g_ema
                 a_na = self.omega_proj(x).view(B, T, H, b_na, 3).permute(0, 2, 1, 3, 4)
                 omega_na = g_na.unsqueeze(-1).unsqueeze(-1) * a_na
+                if getattr(self, "_use_larmor_base", False):
+                    larmor_base = torch.zeros((1, 1, 1, b_na, 3), device=x.device, dtype=omega_na.dtype)
+                    larmor_base[..., 0] = 0.5 * self.inv_freq[0::2][:b_na].to(omega_na.dtype).view(1, 1, 1, b_na)
+                    omega_na = omega_na + larmor_base
                 u_na = quat_cayley2(omega_na)
                 g_l = parallel_quat_scan(u_na)
                 g_l_inv = quat_conj(g_l)

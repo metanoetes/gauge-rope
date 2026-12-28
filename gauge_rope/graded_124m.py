@@ -1860,12 +1860,12 @@ class GradedGaugeAttention124M(nn.Module):
         split_bf16: bool = True,
         vault_lambda: float = 0.0,
         cap_slow_na_lam: bool = False,
-        role3_mode: str = "so3",  # "so3" | "abelian_twin"
+        role3_mode: str = "so3",  # "so3" | "abelian_twin" | "conformal_abelian"
     ) -> None:
         super().__init__()
         assert d_model % n_heads == 0 and (d_model // n_heads) == 64
         assert clock_mode in ("ema", "linear")
-        assert role3_mode in ("so3", "abelian_twin")
+        assert role3_mode in ("so3", "abelian_twin", "conformal_abelian")
         assert 0 <= n_vault and 0 <= n_abelian and (n_vault + n_abelian) < n_heads
         assert 1 <= n_na_blocks <= 15
         assert vault_lambda >= 0.0
@@ -1892,12 +1892,16 @@ class GradedGaugeAttention124M(nn.Module):
         self.o_proj = nn.Linear(d_model, d_model, bias=False)
 
         # Role-3 zero-base generator projection:
-        #   - "so3":          n_graded x n_na_blocks x 3 (axis-angle in su(2), std = 0.12 / sqrt(d))
-        #   - "abelian_twin": n_graded x (2 * n_na_blocks) (per-plane SO(2) angles, std = 0.24*sqrt(2)/sqrt(d)
-        #                     matching SO(3)+1 initial per-step unit-vector displacement including 3D Gaussian norm)
+        #   - "so3":               n_graded x n_na_blocks x 3 (axis-angle in su(2), std = 0.12 / sqrt(d))
+        #   - "abelian_twin":      n_graded x (2 * n_na_blocks) (linear SO(2) angles, std = 0.24*sqrt(2)/sqrt(d))
+        #   - "conformal_abelian": n_graded x (2 * n_na_blocks) (1D conformal double-Cayley 4*atan(w/2),
+        #                          std = 0.12*sqrt(2)/sqrt(d) -> dphi ~ 2*w matches SO(3) transverse init & Jacobian)
         if role3_mode == "so3":
             self.axis_proj = nn.Linear(d_model, self.n_graded * self.n_na_blocks * 3, bias=False)
             nn.init.normal_(self.axis_proj.weight, mean=0.0, std=0.12 / math.sqrt(d_model))
+        elif role3_mode == "conformal_abelian":
+            self.axis_proj = nn.Linear(d_model, self.n_graded * (2 * self.n_na_blocks), bias=False)
+            nn.init.normal_(self.axis_proj.weight, mean=0.0, std=(0.12 * math.sqrt(2.0)) / math.sqrt(d_model))
         else:
             self.axis_proj = nn.Linear(d_model, self.n_graded * (2 * self.n_na_blocks), bias=False)
             nn.init.normal_(self.axis_proj.weight, mean=0.0, std=(0.24 * math.sqrt(2.0)) / math.sqrt(d_model))
@@ -2143,11 +2147,19 @@ class GradedGaugeAttention124M(nn.Module):
         return g_na_spin.unsqueeze(2).unsqueeze(-1) * a_na
 
     def _compute_dphi_twin(self, x: torch.Tensor, g_na_spin: torch.Tensor) -> torch.Tensor:
-        """Zero-base per-plane Abelian `SO(2)` angle increments `(B, H_graded, T, 2 * N_NA_BLOCKS)` in fp32."""
+        """Zero-base per-plane Abelian `SO(2)` angle increments `(B, H_graded, T, 2 * N_NA_BLOCKS)` in fp32.
+
+        - `role3_mode == 'abelian_twin'`: linear `dphi = g * a` (unbounded cumsum into cos/sin).
+        - `role3_mode == 'conformal_abelian'`: exact 1D conformal double-Cayley restriction of `quat_cayley2`:
+          `dphi = 4 * atan((g * a) / 2)` (identical `O(1 / (1 + w^2 / 4))` self-damping Jacobian, zero aliasing).
+        """
         B, T, _ = x.shape
         n_planes = 2 * self.n_na_blocks
         a_ab = self.axis_proj(x).float().view(B, T, self.n_graded, n_planes).transpose(1, 2)
-        return g_na_spin.unsqueeze(-1) * a_ab
+        raw = g_na_spin.unsqueeze(-1) * a_ab
+        if self.role3_mode == "conformal_abelian":
+            return 4.0 * torch.atan(0.5 * raw)
+        return raw
 
     def _abelian_twin_qkv_60_4(
         self,
@@ -2484,6 +2496,7 @@ VALID_124M_GRADED_ARMS = (
     "split_graded_so2_so3_dekker_60_4",
     "split_pure_so3_dekker_60_4",
     "split_abelian_twin_dekker_60_4",
+    "split_conformal_abelian_dekker_60_4",
 )
 
 STANDARD_ROPE_124M_ARM = "standard_rope_124m"
@@ -2492,7 +2505,12 @@ STANDARD_ROPE_124M_ARM = "standard_rope_124m"
 def _resolve_graded_clock_mode(arm: str, layer_idx: int) -> str:
     if arm == "graded_so2_so3_dekker_60_4":
         return "ema"
-    if arm in ("split_graded_so2_so3_dekker_60_4", "split_pure_so3_dekker_60_4", "split_abelian_twin_dekker_60_4"):
+    if arm in (
+        "split_graded_so2_so3_dekker_60_4",
+        "split_pure_so3_dekker_60_4",
+        "split_abelian_twin_dekker_60_4",
+        "split_conformal_abelian_dekker_60_4",
+    ):
         return "ema" if layer_idx < 2 else "linear"
     raise ValueError(f"Unknown 124M graded arm {arm!r}; expected one of {VALID_124M_GRADED_ARMS}")
 
@@ -2593,12 +2611,23 @@ def default_cfg_for_graded_arm(arm: str) -> GradedGauge124MConfig:
             cap_slow_na_lam=True,
             role3_mode="abelian_twin",
         )
+    if arm == "split_conformal_abelian_dekker_60_4":
+        return GradedGauge124MConfig(
+            n_vault=2,
+            n_abelian=8,
+            n_na_blocks=15,
+            vault_lambda=5e-4,
+            cap_slow_na_lam=True,
+            role3_mode="conformal_abelian",
+        )
     raise ValueError(f"Unknown 124M graded arm {arm!r}; expected one of {VALID_124M_GRADED_ARMS}")
 
 
 def _resolve_role3_mode(cfg: GradedGauge124MConfig, arm: str) -> str:
     if arm == "split_abelian_twin_dekker_60_4":
         return "abelian_twin"
+    if arm == "split_conformal_abelian_dekker_60_4":
+        return "conformal_abelian"
     return cfg.role3_mode
 
 
@@ -2632,7 +2661,11 @@ def compute_graded_124m_matched_dff(cfg: GradedGauge124MConfig, arm: str) -> int
     dff = int(math.floor(cfg.base_d_ff - total_delta / float(cfg.n_layers * 2 * cfg.d_model)))
     # Align Stage-2 Layout-C/Twin arms to multiples of 16 for H100 128-bit bf16 WGMMA fast paths;
     # keep legacy even alignment for Stage-1/pilot checkpoints so existing saved weights stay 100% loadable.
-    if arm in ("split_pure_so3_dekker_60_4", "split_abelian_twin_dekker_60_4"):
+    if arm in (
+        "split_pure_so3_dekker_60_4",
+        "split_abelian_twin_dekker_60_4",
+        "split_conformal_abelian_dekker_60_4",
+    ):
         dff = (dff // 16) * 16
     elif dff % 2 == 1:
         dff -= 1
@@ -2676,7 +2709,12 @@ class GradedGaugeBPETransformer124M(nn.Module):
         self.lm_head.weight = self.tok_emb.weight  # Weight-tied embeddings (Paper-1 parity)
 
         self.apply(self._init_weights)
-        axis_std = ((0.24 * math.sqrt(2.0)) if eff_role3 == "abelian_twin" else 0.12) / math.sqrt(cfg.d_model)
+        if eff_role3 == "abelian_twin":
+            axis_std = (0.24 * math.sqrt(2.0)) / math.sqrt(cfg.d_model)
+        elif eff_role3 == "conformal_abelian":
+            axis_std = (0.12 * math.sqrt(2.0)) / math.sqrt(cfg.d_model)
+        else:
+            axis_std = 0.12 / math.sqrt(cfg.d_model)
         for blk in self.blocks:
             nn.init.normal_(blk.attn.o_proj.weight, mean=0.0, std=0.02 / math.sqrt(2.0 * cfg.n_layers))
             nn.init.normal_(blk.mlp[2].weight, mean=0.0, std=0.02 / math.sqrt(2.0 * cfg.n_layers))
@@ -2716,7 +2754,7 @@ class GradedGaugeBPETransformer124M(nn.Module):
         H_act = H - self.cfg.n_vault
         H_gr = H - self.cfg.n_vault - self.cfg.n_abelian
         n_na_b = self.cfg.n_na_blocks
-        is_twin = self.cfg.role3_mode == "abelian_twin"
+        is_twin = self.cfg.role3_mode in ("abelian_twin", "conformal_abelian")
         k_caches, v_caches, ema_states, cum_clocks, gl_states = [], [], [], [], []
         for blk in self.blocks:
             k_caches.append(torch.zeros((batch_size, H, max_seq_len, 64), device=device, dtype=dtype))
