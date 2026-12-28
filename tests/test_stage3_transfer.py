@@ -213,3 +213,62 @@ def test_stage3_mini_sft_and_i2b_knockout_end_to_end_cpu() -> None:
             assert "L16" in res["knockout_I2b"]["I2b_pure_lookup_noop_only"]
         else:
             assert res["knockout_I2b"] is None
+
+
+def test_stage3_v15_constant_then_cosine_schedule_and_kl_ramp() -> None:
+    """Verify v1.5 Phase-1 constant LR + w_kl=0.05 followed by Phase-2 cosine LR + linear KL ramp to 1.60."""
+    enc = tiktoken.get_encoding("gpt2")
+    bundle = build_stage3_token_bundle(enc)
+    torch.manual_seed(17)
+
+    cfg = GradedGauge124MConfig(
+        vocab_size=50304, d_model=128, n_heads=2, n_vault=0, n_abelian=1, n_na_blocks=15,
+        n_layers=2, base_d_ff=256, vault_lambda=0.0, cap_slow_na_lam=True, role3_mode="so3", param_match=False,
+    )
+    m = build_124m_model("split_pure_so3_dekker_60_4", cfg)
+    ref_m = build_124m_model("split_pure_so3_dekker_60_4", cfg).eval()
+    ref_m.load_state_dict(m.state_dict())
+    fake_lm = np.random.default_rng(9).integers(0, 50256, size=4096, dtype=np.uint16)
+
+    # steps=8 -> warmup=1, lr_decay_start_step=5, kl_ramp_start_step=5
+    res = run_stage3_sft_core(
+        model=m,
+        suite="english_a5_ledger",
+        bundle=bundle,
+        train_fw_mm=fake_lm,
+        train_py_mm=fake_lm,
+        val_fw_mm=None,
+        py_precomp=None,
+        steps=8,
+        lr_max=1.2e-4,
+        sft_batch_size=2,
+        lm_batch_size=2,
+        lm_replay_weight=0.05,
+        replay_mode="kl",
+        ref_model=ref_m,
+        weight_decay=0.01,
+        noop_episode_prob=0.05,
+        lm_py_frac=0.50,
+        kl_ramp_start_step=5,
+        kl_weight_end=1.60,
+        lr_decay_start_step=5,
+        l_train_min=4,
+        l_train_max=6,
+        eval_lengths=(8,),
+        eval_every=1,
+        n_eval_mid=2,
+        n_eval_final=2,
+        device="cpu",
+        seed=1,
+        use_compile=False,
+    )
+    rows = {r["step"]: r for r in res["training_curve"]}
+    # Steps 1..5: constant lr=1.2e-4, constant w_kl=0.05
+    for st in (1, 2, 3, 4, 5):
+        assert abs(rows[st]["lr"] - 1.2e-4) < 1e-7, f"step {st} lr={rows[st]['lr']}"
+        assert abs(rows[st]["w_kl"] - 0.05) < 1e-4, f"step {st} w_kl={rows[st]['w_kl']}"
+    # Steps 6..8: cosine lr decay to 1.2e-5 and linear w_kl ramp to 1.60
+    assert rows[5]["lr"] > rows[6]["lr"] > rows[7]["lr"] > rows[8]["lr"]
+    assert abs(rows[8]["lr"] - 1.2e-5) < 1e-7
+    assert abs(rows[8]["w_kl"] - 1.60) < 1e-4
+

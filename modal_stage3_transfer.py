@@ -176,6 +176,7 @@ def run_stage3_sft_core(
     lm_py_frac: float = 0.15,
     kl_ramp_start_step: int = 0,
     kl_weight_end: Optional[float] = None,
+    lr_decay_start_step: int = 0,
     l_train_min: int = 4,
     l_train_max: int = 20,
     eval_lengths: Sequence[int] = DEFAULT_EVAL_LENGTHS,
@@ -249,6 +250,7 @@ def run_stage3_sft_core(
     rng_py = np.random.default_rng(9000 + 37 * seed)
 
     warmup = min(100, max(1, steps // 10))
+    decay_start = max(warmup, int(lr_decay_start_step))
     lr_min = 0.1 * lr_max
     max_fw_start = max(1, len(train_fw_mm) - 1026) if train_fw_mm is not None else 0
     max_py_start = max(1, len(train_py_mm) - 1026) if train_py_mm is not None else 0
@@ -267,8 +269,10 @@ def run_stage3_sft_core(
     for step in range(1, steps + 1):
         if step <= warmup:
             lr = lr_max * (step / warmup)
+        elif step <= decay_start:
+            lr = lr_max
         else:
-            prog = (step - warmup) / max(1, steps - warmup)
+            prog = (step - decay_start) / max(1, steps - decay_start)
             lr = lr_min + 0.5 * (lr_max - lr_min) * (1.0 + math.cos(math.pi * prog))
         for pg in opt.param_groups:
             pg["lr"] = lr
@@ -627,6 +631,7 @@ if HAS_MODAL:
         kl_ramp_start_step: int = 0,
         kl_weight_end: Optional[float] = None,
         extra_eval_steps: Sequence[int] = (),
+        lr_decay_start_step: int = 0,
     ) -> Dict[str, Any]:
         """Run one full Stage 3 transfer job on H100 (SFT + CE/KL replay + OOD eval + I2b knockout + forgetting)."""
         import tiktoken
@@ -690,6 +695,7 @@ if HAS_MODAL:
             lm_py_frac=lm_py_frac,
             kl_ramp_start_step=kl_ramp_start_step if not from_random_init else 0,
             kl_weight_end=kl_weight_end if not from_random_init else None,
+            lr_decay_start_step=lr_decay_start_step,
             l_train_min=4,
             l_train_max=20,
             eval_lengths=DEFAULT_EVAL_LENGTHS,
@@ -709,6 +715,7 @@ if HAS_MODAL:
         res["lm_replay_weight"] = lm_replay_weight if not from_random_init else 0.0
         res["kl_ramp_start_step"] = kl_ramp_start_step if not from_random_init else 0
         res["kl_weight_end"] = kl_weight_end if not from_random_init else None
+        res["lr_decay_start_step"] = int(lr_decay_start_step)
         res["lm_py_frac"] = lm_py_frac
         res["lm_batch_size"] = lm_batch_size if not from_random_init else 0
         res["weight_decay"] = weight_decay
@@ -722,7 +729,8 @@ if HAS_MODAL:
         out_dir = Path("/cache/gauge_results/stage3")
         out_dir.mkdir(parents=True, exist_ok=True)
         ramp_tag = f"_to{kl_weight_end:.2f}" if kl_weight_end is not None else ""
-        tag = f"{arm}_{'rand' if from_random_init else 'pre'}_{suite}_{replay_mode}_lr{lr_max:.1e}_w{lm_replay_weight:.2f}{ramp_tag}_s{seed}"
+        ds_tag = f"_ds{lr_decay_start_step}" if lr_decay_start_step > 0 else ""
+        tag = f"{arm}_{'rand' if from_random_init else 'pre'}_{suite}_{replay_mode}_lr{lr_max:.1e}_w{lm_replay_weight:.2f}{ramp_tag}{ds_tag}_s{seed}"
         (out_dir / f"{tag}.json").write_text(json.dumps(res, indent=2))
         data_vol.commit()
         return res
@@ -742,6 +750,139 @@ if HAS_MODAL:
     ) -> None:
         out_dir = _REPO_DIR / "results"
         out_dir.mkdir(parents=True, exist_ok=True)
+
+        if mode in ("v15-gate", "v15-controls"):
+            # Stage 3 v1.5 Pre-Registered Two-Phase Decoupled Fisher-Barrier Causal Test (english_a5_ledger v2):
+            # Phase 1 (steps 1..2500): warmup 100, constant lr=1.2e-4, weak KL leash w_kl=0.05 (50/50 FW/Py)
+            # Phase 2 (steps 2501..4000): cosine lr=1.2e-4->1.2e-5, linear KL ramp w_kl=0.05->1.60
+            lr_v15 = 1.2e-4
+            steps_v15 = int(steps) if steps > 0 else 4000
+            jobs_v15: List[Tuple[Any, ...]] = []
+            if mode == "v15-gate":
+                seed_list = [int(s.strip()) for s in seeds.split(",") if s.strip()] if seeds else [1, 2]
+                for s in seed_list:
+                    jobs_v15.append(
+                        (
+                            "split_pure_so3_dekker_60_4",
+                            "english_a5_ledger",
+                            lr_v15,
+                            s,
+                            steps_v15,
+                            False,
+                            0.15,
+                            0.05,
+                            8,
+                            "kl",
+                            0.01,
+                            0.05,
+                            0.50,
+                            2500,
+                            1.60,
+                            (2500,),
+                            2500,
+                        )
+                    )
+                out_p = out_dir / f"stage3_v15_gate_s{'_'.join(str(s) for s in seed_list)}.json"
+            else:
+                seed_list = [int(s.strip()) for s in seeds.split(",") if s.strip()] if seeds else [0, 1, 2]
+                if 0 in seed_list:
+                    jobs_v15.append(
+                        (
+                            "split_pure_so3_dekker_60_4",
+                            "english_a5_ledger",
+                            lr_v15,
+                            0,
+                            steps_v15,
+                            False,
+                            0.15,
+                            0.05,
+                            8,
+                            "kl",
+                            0.01,
+                            0.05,
+                            0.50,
+                            2500,
+                            1.60,
+                            (2500,),
+                            2500,
+                        )
+                    )
+                for s in seed_list:
+                    for arm in ("split_abelian_twin_dekker_60_4", "standard_rope_124m"):
+                        jobs_v15.append(
+                            (
+                                arm,
+                                "english_a5_ledger",
+                                lr_v15,
+                                s,
+                                steps_v15,
+                                False,
+                                0.15,
+                                0.05,
+                                8,
+                                "kl",
+                                0.01,
+                                0.05,
+                                0.50,
+                                2500,
+                                1.60,
+                                (2500,),
+                                2500,
+                            )
+                        )
+                out_p = out_dir / f"stage3_v15_controls_s{'_'.join(str(s) for s in seed_list)}.json"
+
+            print(
+                f"Launching {len(jobs_v15)} parallel Stage 3 v1.5 {mode} jobs on english_a5_ledger v2 "
+                f"(steps={steps_v15}, const lr={lr_v15:.1e} & w_kl=0.05 to 2500 -> cosine & w_kl=1.60, 50/50 FW/Py, wd=0.01, noop=0.05)...",
+                flush=True,
+            )
+            results = list(run_stage3_transfer_job.starmap(jobs_v15))
+            out_p.write_text(json.dumps(results, indent=2))
+            print(f"\n=== Stage 3 v1.5 {mode} Summary (Unrestricted 50k-Vocab Top-1) ===")
+            total_usd = 0.0
+            n_gate_pass = 0
+            for r in results:
+                fe = r["final_eval"]
+                k32 = r["extra_eval"].get("dict_K32_ood", {})
+                ko = r["knockout_I2b"]["I2b_rank1_normpres"] if r["knockout_I2b"] else None
+                ko_s = f" | I2b(16/96/128)={ko['L16']['final_acc']:.3f}/{ko['L96']['final_acc']:.3f}/{ko['L128']['final_acc']:.3f}" if ko else ""
+                np_b = r["extra_eval"].get("pure_lookup_noop_only", {})
+                np_k = r["knockout_I2b"]["I2b_pure_lookup_noop_only"] if (r["knockout_I2b"] and r["knockout_I2b"].get("I2b_pure_lookup_noop_only")) else None
+                np_s = (
+                    f" | NOOP(16/96/128)={np_b['L16']['final_acc']:.3f}/{np_b['L96']['final_acc']:.3f}/{np_b['L128']['final_acc']:.3f}"
+                    if np_b
+                    else ""
+                )
+                if np_k:
+                    np_s += f"->I2b({np_k['L16']['final_acc']:.3f}/{np_k['L96']['final_acc']:.3f}/{np_k['L128']['final_acc']:.3f})"
+                k32_s = f" | K32(96/192)={k32['L96']['final_acc']:.3f}/{k32['L192']['final_acc']:.3f}" if k32 else ""
+                dfw = r["forgetting_audit"]["delta_fw_nats"]
+                dpy = r["forgetting_audit"]["delta_py_nats"]
+                total_usd += r["est_usd"]
+                gate_tag = ""
+                if mode == "v15-gate" and ko is not None and np_b and np_k:
+                    ok = (
+                        fe["L96"]["final_acc"] >= 0.65
+                        and ko["L16"]["final_acc"] <= 0.12
+                        and ko["L96"]["final_acc"] <= 0.12
+                        and min(np_b["L16"]["final_acc"], np_b["L96"]["final_acc"], np_b["L128"]["final_acc"]) >= 0.95
+                        and min(np_k["L16"]["final_acc"], np_k["L96"]["final_acc"], np_k["L128"]["final_acc"]) >= 0.95
+                        and dfw <= 0.05
+                        and dpy <= 0.05
+                    )
+                    n_gate_pass += int(ok)
+                    gate_tag = f" | GATE={'PASS' if ok else 'FAIL'}"
+                print(
+                    f"  [s{r['seed']}] {r['suite']:17s} | {r['arm']:30s} | "
+                    f"L16={fe['L16']['final_acc']:.3f} L32={fe['L32']['final_acc']:.3f} L64={fe['L64']['final_acc']:.3f} "
+                    f"L96={fe['L96']['final_acc']:.3f} L128={fe['L128']['final_acc']:.3f} L192={fe['L192']['final_acc']:.3f}"
+                    f"{k32_s}{ko_s}{np_s} | dFW/Py={dfw:+.4f}/{dpy:+.4f}{gate_tag} (${r['est_usd']:.2f})"
+                )
+            if mode == "v15-gate":
+                print(f"Step-1 Gate Verdict: {n_gate_pass}/{len(results)} PASS -> {'GO STEP-2 CONTROLS' if n_gate_pass >= 1 else 'HARD STOP ($0 STEP-2)'}")
+            print(f"Total {mode} H100 cost: ${total_usd:.2f} | Saved -> {out_p}")
+            return
 
         if mode in ("wave-4b2", "wave-4b3"):
             # Wave 4B-2 / 4B-3 Confirmatory Held-Out Seeds (100% Untouched v1.4!)
@@ -1023,4 +1164,4 @@ if HAS_MODAL:
             print(f"Total Phase 3.2 H100 cost: ${total_usd:.2f} | Saved -> {out_p}")
             return
 
-        raise ValueError(f"Unknown mode {mode!r}; expected 'lr-sweep', 'full-poc', 'step-b-polish', 'step-c-diag', 'wave-4a-controls', 'wave-4b2', or 'wave-4b3'")
+        raise ValueError(f"Unknown mode {mode!r}; expected 'lr-sweep', 'full-poc', 'step-b-polish', 'step-c-diag', 'wave-4a-controls', 'wave-4b2', 'wave-4b3', 'v15-gate', or 'v15-controls'")
