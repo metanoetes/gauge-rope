@@ -4,12 +4,35 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gauge-rope"
-version = "0.1.0"
-description = "Non-Abelian Helical Gauge Attention (SU(2), SO(3), SO(4)) inside unmodified FlashAttention"
+version = "1.0.0"
+description = "Non-Abelian Graded-Fiber Gauge Attention (SO(3)⊕1) inside unmodified FlashAttention-3"
+readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.10"
+authors = [
+    { name = "Peter Wei" },
+]
+keywords = [
+    "rope",
+    "gauge-attention",
+    "non-abelian",
+    "so3",
+    "flashattention",
+    "transformers",
+    "state-tracking",
+]
 dependencies = [
-    "torch>=2.2",
+    "torch>=2.4",
     "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "tiktoken>=0.7",
+]
+paper = [
+    "matplotlib>=3.8",
 ]
 
 [tool.setuptools.packages.find]

@@ -1,83 +1,73 @@
-# `gauge-rope` — Non-Abelian Graded Fiber Gauge Attention (`SO(2) + SO(3)`) Inside Unmodified FlashAttention-3
+# `gauge-rope` — Non-Abelian Graded-Fiber Gauge Attention (`SO(3)⊕1`) Inside Unmodified FlashAttention-3
 
-> **Status:** **ACTIVE PAPER 2A TRACK (`2026-12-26`)** — All 4 pre-registered synthetic gates (`G1–G4`) passed via Graded Fiber (`SO(2) + Zero-Base SO(3)⊕1`), dual capability wedge & exact algebraic boundary (`A_5 / S_4` vs. `S_5`) established against both Abelian attention and authentic `ShortConv4` Gated DeltaNet (`K = 8..60`), and `124M` `FineWeb-Edu` H100 pilot + zero-retrain causal `SO(3)` autopsy completed (`$4.01` H100 + `~$1.50` Modal synthetic; `$0` local CPU for `G1–G4` and `K=8..60` sweeps).
+[![Release](https://img.shields.io/badge/release-v1.0-teal.svg)](PAPER.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
----
-
-## 1. Core Thesis & Graded Fiber Architecture
-
-Paper 1 (`state-gated-rope`) replaced RoPE's token-index metronome with a causal Abelian `SO(2)` helix + Value rotation + 14-bit Dekker damping inside unmodified Hopper FlashAttention-3. Because `SO(2)` commutes, any fixed-depth Abelian Transformer remains trapped inside $TC^0$ and collapses to chance on non-solvable non-Abelian state tracking ($A_5$, $S_4$).
-
-`gauge-rope` lifts rotary transport to 4D block-diagonal **Non-Abelian Orthogonal Gauge Transport** via unit quaternions ($S^3 \cong SU(2)$, acting via sign-invariant $SO(3) \oplus 1$: $T_g(v) = g \otimes v \otimes \bar{g}$), computed in exact $O(\log T)$ associative prefix scan depth while preserving **100% unmodified `is_causal=True` FlashAttention-3** and **write-once immutable KV caches**.
-
-### Role-Split Graded Fiber (`graded_124m.py`, `20` L2-Resident Chains/Layer)
-Uniform `SO(3)` / `SO(4)` passed `G1–G3` but failed `G4` (`semantic_offset` bandpass `0.35–0.43` vs. `0.95` Paper 1) and ran at `0.46–0.65×` H100 speed (`192` chains/layer). Partitioning heads and blocks cleanly solved both:
-- **Vault Heads (`h = 0..2`, `N = 3`):** Pure NoPE (`Φ = 0, λ = 0`, zero scans, optional `I3` Dekker decay `λ_vault = 5×10⁻⁴` or `vault_mscale`).
-- **Abelian Helical Heads (`h = 3..7`, `N = 5`):** Pure Paper-1 `SO(2)` rotary + `60+4` Dekker double-`bf16` damping (`ε = 0` on `h = 3..4` for exact `G4` bandpass; discourse + syntactic rulers on `h = 5..7`).
-- **Graded Non-Abelian Heads (`h = 8..11`, `N = 4`):** `20` Abelian `SO(2)` pairs + **`5` Pure Zero-Base `SO(3)⊕1` blocks** (`ω_base = 0`, zero Larmor precession) using conformal double-Cayley **`quat_cayley2`** (zero trig, zero `rsqrt`, 5-op analytical VJP fused directly into Triton 2-level `tl.associative_scan` — `9.6×` fewer chains: `192 → 20` chains/layer) + `60+4` Dekker Q/K channels.
+> **Release `v1.0` (`2026-12-27`):** Complete paper, vector figures, Triton kernels, 3-seed real-BPE `124M` pretraining + Causal `SO(3)` Autopsy, symmetric 3-seed Stage-3 stateful transfer (`v1.4` + `v1.5`), and `1.25B` GQA `d_head = 128` H100 `64k` systems benchmark — all backed by immutable pre-registrations and committed raw JSON logs.
+> - **Compiled Paper PDF:** [`paper/gauge_rope.pdf`](paper/gauge_rope.pdf) ([LaTeX source](paper/main.tex) · [Markdown manuscript](PAPER.md) · [Figure generator](paper/generate_figures.py))
+> - **Companion Papers:** Paper 1A [`state-gated-rope`](https://github.com/metanoetes/state-gated-rope) (1D Abelian $SO(2)$, `v0.6.0`) · Paper 1B [`helical-mrope`](https://github.com/metanoetes/helical-mrope) ($2\text{D}{+}T$ video world models & physical KV eviction, `v1.0`)
 
 ---
 
-## 2. Synthetic Pre-Registered Gates `G1–G4` (`~83k` Matched Params, 3 Seeds, `$0` CPU)
+## Key Results at a Glance
 
-| Arm (`~83k` params, 3 seeds) | **G1** `a5_compose` `L96 / L192` ↑ | **G2** `dyck2` `L96 / L160` pop ↑ | **G3** `pole_ov` (`H=1`) `U32` bal ↑ | **G4** `sem_offset` `dwell12 k468` ↑ (`1500` / `2000` st) |
-|---|---:|---:|---:|---:|
-| `standard_rope` | `0.020 / 0.021` | `0.784 / 0.653` | `0.159` | `0.043` / — |
-| `paper1_so2_helical` | `0.015 / 0.020` | `0.775 / 0.646` | `0.375` | `0.946` / `0.993` |
-| `per_block_so2_qkv` (Abelian ctrl) | `0.016 / 0.013` | `0.968 / 0.911` | `0.773` | `0.514` / — |
-| `so4_qk_only` (no `V`-transport) | `0.204 / 0.072` | `0.881 / 0.762` | `0.655` | `0.376` / — |
-| `su2_left_qkv` (uniform) | `0.159 / 0.028` | `0.989 / 0.959` | `0.812` | `0.435` / — |
-| `so3_globe_qkv` (uniform) | `1.000 / 0.998` | `0.983 / 0.944` | `0.814` | `0.400` / — |
-| `so4_twin_qkv` (uniform) | `0.979 / 0.938` | `0.988 / 0.956` | `0.818` | `0.354` / — |
-| **`graded_so2_so3_cay2` (`_stab`)** | **`1.000 / 1.000`** | **`0.982 / 0.938`** | **`0.779`** | **`0.933` / `0.972`** (`mixed: 0.996`) |
+By partitioning attention heads into three CTA-uniform roles—**Vault** (NoPE + 14-bit Dekker decay), **Abelian $SO(2)$** (semantic clock), and **100% Head-Pure Zero-Base $SO(3)\oplus 1$** via conformal double-Cayley `quat_cayley2`—`Gauge-RoPE` embeds exact non-Abelian parallel transport into **100% unmodified Hopper FlashAttention-3** with write-once immutable KV caches and $O(T)$ memory:
 
-- **All 4 Pre-Registered Gates PASS simultaneously** with Graded Fiber: `+98.5 pp` over Paper 1 & `+79.6 pp` over `so4_qk_only` on `A_5` (`G1`, proving Non-Abelian × Value-Transport synergy), `+20.7 pp` on `Dyck-2` (`G2`), `+40.5 pp` on single-head `pole_overwrite` (`G3`), and full recovery of Paper 1's bandpass (`0.972–0.996`, `G4`).
+| Stage | Scope & Artifact | Verified Headline Result |
+| :--- | :--- | :--- |
+| **Stage 1: Synthetic Wedge & ADE Boundary** | `78` matched models (`~80k–87k`), `3–5` seeds ([SUMMARY_STAGE1.md](results/SUMMARY_STAGE1.md)) | Upgraded **`GDN + NoPE`** hybrids lift pure $K=60$ MQAR to `0.983–0.991` and solve $S_4/S_5$ (`0.996`), yet collapse to chance on rotational $A_5$ (`0.014–0.054`). `Gauge-RoPE` achieves **`1.000`** ($A_5$ `L=192`), **`0.962 / 0.804`** ($A_5$+MQAR `K=16/60`), and **`0.953`** (`3/3` $S_4$+MQAR) inside FA3; $S_5$ (`0.007`) and $SO(5)$ (`0.139 ± 0.228`) expose the exact ADE rotational-vs-reflection boundary. |
+| **Stage 2: Real-BPE `124M` Pretraining & Causal `SO(3)` Autopsy** | `500.04M` tokens (`85%` FineWeb-Edu + `15%` Python), `3` seeds ([SUMMARY_STAGE2_3SEED.md](results/SUMMARY_STAGE2_3SEED.md)) | Beats both `standard_rope` and its Abelian `Exact-Twin` **`3/3` seeds** on every in-distribution LM/code NLL and `16k` Single-Doc LM metric (`FW 5M = 3.5099 ± 0.0010` vs. `3.5326 / 3.5791`; `Py ≥12-ind = 2.8650 ± 0.0095` vs. `2.9439 / 3.0054`; `doc16k Q4 +vm = 3.5436`, `-0.235` nats over oracle Static YaRN) at **`89.7%` of RoPE speed** (`1.28×` faster than `Exact-Twin` at `4k`, preventing `Twin s1`'s phase-aliasing spike). Zero-retrain causal autopsies verify **`6.30 ± 0.02×`** `axis_proj` growth, `eff_rank = 2.097`, and **`+0.1124` `FW 5M` / `+10.51` `WT-103` PPL / `+0.437` `Py ≥12-ind`** degradation under norm-preserving 3D→1D `I2b` knockout (leaving all 15 $v_0$ lanes intact). |
+| **Stage 3: Real-BPE `124M` Stateful Transfer & Low Forgetting** | Unrestricted `50,304`-vocab $A_5$ (`L_train ∈ [4,20] → L=192`, zero CoT), `3` seeds ([SUMMARY_STAGE3_3SEED.md](results/SUMMARY_STAGE3_3SEED.md)) | Frozen `v1.4` exposes the KL/LR Fisher barrier (`1/3` full OOD + `1/3` late pure-`SO(3)` breakout vs. `0/3` Twin/RoPE; Wave 4B-3 `NO-GO`). Pre-registered symmetric `v1.5` on unseen-distractor `english_a5_ledger` v2 rescues held-out `s2` alongside `s0`: **`2/3` `SO(3)` full OOD grokking (`L96 = 85.2% / 77.0%`, `K=32 L96 = 82.0% / 72.3%`, `I2b L96 → 3.1% / 7.0%`)** with **`2.6×–4.0×` lower LM forgetting** (`ΔFW = +0.0423 / +0.0505`, `ΔPy = +0.0171 / +0.0219`) than non-grokked `SO(3) s1` (`+0.1334 / +0.0662`), non-strawman `Exact-Twin` (`L16 = 67.6% / 60.5%`, `0/3` OOD `5.3%`, `+0.1426`), and `RoPE` (`0/3`, `6.4%`, `+0.1227`). |
+| **Stage 4: `1.25B` GQA (`d_head = 128`) H100 & `64k` Scaling** | `1.17B` (`16:4`) & `1.22B` (`16:8`) GQA on H100 ([SUMMARY_STAGE4_GQA_1P25B.md](results/SUMMARY_STAGE4_GQA_1P25B.md)) | Micro-tiled (`TILE_NB = 8`) Triton kernels reach **`85.9%` (`4k`) / `92.5%` (`16k`)** of compiled `standard_gqa_rope`, **`0.0634°` max $SO(3)$ drift / `4.0e-6` bwd rel err vs. `fp64`** across `65,536` consecutive non-Abelian products, `361×` sharper `124+4` Dekker decay (`0.0168` vs. `6.054` nats), and **`0.999664` cosine at `64k`** with only **`+1.56%` total KV overhead** (`124 FP8 + 4 BF16` `K`, `128 FP8` `V` vs. `0.4147` naive all-FP8). |
 
 ---
 
-## 3. Dual Capability Wedge vs. Abelian Attention & Authentic `ShortConv4` Gated DeltaNet
+## Quickstart (<3s on CPU)
 
-Evaluating parameter-matched (`~85–87k`, `L = 2, d = 64`) architectures across composite non-Abelian state tracking + lossless associative recall (`a5_mqar_joint` with `K = 8..60` keys, zero state-ID labels; `s4_swap_mqar` 4-register swaps + KV recall; and `s5_swap` 5-register swaps) maps the exact theoretical boundary:
+```bash
+pip install -e ".[dev]"
+python quickstart.py
+```
 
-| Benchmark & Split | `per_block_so2_qkv` (Abelian Attn) | Authentic `ShortConv4` `gated_deltanet` | **`graded_so2_so3_cay2_stab`** |
-|---|---:|---:|---:|
-| `a5_compose` OOD `L96 / L192` (`3s`) | `0.016 / 0.013` | `0.048 / 0.016` | **`1.000 / 1.000`** |
-| `a5_mqar_joint` pure MQAR `K16 / K32 / K60` | `1.000 / 0.992 / 0.941` | `0.979 / 0.822 / 0.502` *(cliff)* | **`1.000 / 0.972 / 0.938`** (`5s`) |
-| `a5_mqar_joint` **Joint `K16 / K24 / K48 / K60` (`L96`)** | `0.091 / 0.078 / 0.042 / 0.043` | `0.119 / 0.093 / 0.058 / 0.049` | **`0.962 / 0.932 / 0.853 / 0.804`** (`5/5s`) |
-| `a5_mqar_joint` **Joint `K16, L144`** | `0.080` | `0.117` | **`0.928`** (`5s`) |
-| `s4_swap_mqar` **Joint `K16 / K24` (`L96`)** (`S_4 ⊂ SO(3)`) | `0.099 / 0.080` | `0.423 / 0.396` *(1/3 conv)* | **`0.953 / 0.934`** (`3/3s`, `L144: 0.850`) |
-| `s5_swap` OOD `L96 / L192` (`S_5 ⊄ SO(3)`) | `0.009 / 0.009` | **`0.948 / 0.801`** | `0.007 / 0.009` *(exact algebraic ceiling)* |
+`quickstart.py` verifies `quat_cayley2` non-commutativity and exact unit norm, relative holonomy invariance inside standard dot-product attention, Layout-C (`d_head = 64`) forward execution, and Stage-4 GQA (`d_head = 128`) write-once KV-cache `T=1` decode vs. parallel prefill parity.
 
-- **Clean algebraic law:** Graded `SO(3)` gauge attention simultaneously beats Abelian attention (breaking $TC^0$ on $A_5$ and $S_4$) AND authentic `ShortConv4` Gated DeltaNet (avoiding linear recurrence's fixed-matrix associative-recall cliff at `K = 32..60` and $A_5$ OOD failure), while honestly terminating on $S_5$ (`|S_5| = 120`, mathematically non-embeddable in `SO(3)` without 4D Householder/reflection geometry).
+## Running Tests & Reproducing Figures / Paper
 
----
+```bash
+# Full mathematical, causality, Layout-C, Stage-3, and Stage-4 GQA CPU unit-test suite
+pytest -q tests/
 
-## 4. `124M` `FineWeb-Edu` H100 Pilot (`$1.98`), Systems Bench (`$0.46`), & Zero-Retrain Causal Autopsy (`$0.53`)
+# Regenerate all 5 vector PDF/PNG paper figures directly from committed raw JSONs
+python paper/generate_figures.py
 
-### 4.1 Hardware Throughput & Hybrid FP8 KV-Cache Audit (`h100_graded_124m_bench.json`)
-- **H100 80GB Compiled Throughput (`123.58M` params, `d_ff = 3062`, `20` chains/layer):** `375k–409k tok/s` (`T = 1k`, **`81.2%–83.0%`** of same-GPU standard RoPE) and `316k–333k tok/s` (`T = 4k`, **`82.9%–83.5%`**); `CUDAGraph` `T = 1` decode hits **`548 tok/s` (`B = 1`)** and **`12,200 tok/s` (`B = 32`)**.
-- **Hybrid `60 FP8 + 4 BF16` Dekker KV Cache:** At `T = 16,384`, naive all-FP8 degrades attention cosine to `0.472–0.659`, whereas keeping just the 4 Dekker channels in `bf16` preserves **`0.99965`** cosine similarity across all head classes.
+# Recompile paper/gauge_rope.pdf (requires tectonic or pdflatex + bibtex)
+cd paper && tectonic main.tex && mv main.pdf gauge_rope.pdf
+```
 
-### 4.2 `124M` `500M`-Token Pilot & Zero-Retrain Causal `SO(3)` Autopsy (`autopsy_split_graded_124m_s0.json`)
-Trained `split_graded_so2_so3_dekker_60_4` (`123.58M` params, `seed = 0`, `7,630` steps = `500M` `FineWeb-Edu` tokens, `$1.98`):
+## Repository Layout
 
-| Condition (`124M` Checkpoint, `seed = 0`) | `5M` FW NLL (`PPL`) ↓ | `WT-103` PPL ↓ | `LAMBADA` Acc (`PPL`) ↑ | Python PPL ↓ | `n=64 16k Q4` ↓ | `16k` Frozen Prose Ov/Un ↑ |
-|---|---:|---:|---:|---:|---:|---:|
-| **`split_graded` Baseline** *(raw / `+vm`)* | **`3.4559` (`31.69`)** | `60.39` | **`18.77%` (`134.47`)** | `26.98` | `3.592` (`3.561`) | `0.500 /` **`0.992`** |
-| `I1_zero_so3` (zero `SO(3)` blocks) | `4.8772` (`131.26`) | `687.15` | `0.21%` (`4624.5`) | `280.66` | `5.569` | — |
-| `I2a_rank1_proj` (Abelianize to 1D `SO(2)`) | `3.5106` (`33.47`) | `65.03` | `17.62%` (`141.59`) | `28.04` | `3.661` | — |
-| `I2b_rank1_normpres` (exact angle, 1D axis) | `3.5194` (`33.76`) | `65.81` | `17.27%` (`147.54`) | `27.78` | `3.672` | — |
-| `I3_vault_decay_5e4` (zero-retrain `λ_v=5e-4`) | `3.4561` (`31.69`) | `60.49` | `18.77%` (`134.49`) | `27.01` | **`3.542`** | `0.773 / 0.836` |
-| **`I3_vault_decay_5e4` (active during probe)** | `3.4561` (`31.69`) | `60.49` | `18.77%` (`134.49`) | `27.01` | **`3.542`** | **`0.930 / 0.805`** *(boiler `0.891/0.828`)* |
+- [`gauge_rope/`](gauge_rope/) — Core PyTorch & Triton implementations:
+  - [`layers.py`](gauge_rope/layers.py) — `quat_cayley2`, $O(T)$ Riemannian Lie-algebra backward, `SO(3)`/`SO(4)`/`SO(5)` synthetic & GDN+NoPE hybrids.
+  - [`graded_124m.py`](gauge_rope/graded_124m.py) — `124M` Layout-C (`2V + 8Ab + 2Pure-SO(3)`) + `Exact-Twin` + fused 2-level Triton `tl.associative_scan` kernels.
+  - [`graded_gqa_128.py`](gauge_rope/graded_gqa_128.py) — `1.25B` GQA `d_head = 128` micro-tiled (`TILE_NB = 8`) Triton kernels + hybrid `124 FP8 + 4 BF16` KV quantization.
+  - [`stage3_transfer.py`](gauge_rope/stage3_transfer.py) — Zero-leakage real-BPE `py_a5_dict` and `english_a5_ledger` v2 benchmarks.
+- [`modal_gauge_124m.py`](modal_gauge_124m.py), [`modal_autopsy_124m.py`](modal_autopsy_124m.py), [`modal_stage3_transfer.py`](modal_stage3_transfer.py), [`modal_stage4_gqa_1p25b.py`](modal_stage4_gqa_1p25b.py) — Reproducible Modal H100 runners.
+- [`paper/`](paper/) — `main.tex`, `references.bib`, `generate_figures.py`, vector `figures/`, and compiled [`gauge_rope.pdf`](paper/gauge_rope.pdf).
+- [`results/`](results/) — All committed Stage 1–4 raw JSON logs and audited `SUMMARY_STAGE*.md` dossiers.
+- `PREREG_*.md` — Immutable pre-registration documents and disclosed [`PREREG_STAGE3_V15_STEP2_WAIVER.md`](PREREG_STAGE3_V15_STEP2_WAIVER.md).
 
-- **Part A — Real Language Learns Genuine 3D Non-Abelian Geometry:** Across `FineWeb-Edu`, `Python`, and `LAMBADA`, the 20 `SO(3)` blocks never collapsed to Abelian `SO(2)`: **`effective_rank = 2.14`** (`2.00` Python, `2.11` LAMBADA), **`rank23_energy = 29.5%`**, **`quat_commutator_norm = 0.511`** (`0.617` fast heads), and **exact vs. Abelianized path-order holonomy divergence = `125.5°`** (`t = 1023`, already `105.6°` at `t = 16`).
-- **Part B — Non-Abelian Axes Are Causally Load-Bearing:** Even preserving exact per-token rotation magnitudes (`I2b_rank1_normpres`), collapsing 3D rotation axes onto their top principal 1D `SO(2)` axis degraded every benchmark (`+0.064` nats FW, `+5.4` PPL WT-103, `-1.5 pp` / `+13.1` PPL LAMBADA, `+0.080` `16k Q4`).
-- **Part C — Vault Decay `I3` Cures the `16k` Overwrite Trade-Off:** Baseline's pure-NoPE vault achieved `99.2%` untouched / `50.0%` overwritten `16k` prose recall; adding `λ_vault = 5×10⁻⁴` improved `16k doc Q4` (`-0.050` nats) and lifted `16k` recall to **`77.3% / 83.6%` zero-retrain** and **`93.0% / 80.5%` prose (`6.25%` stale err) / `89.1% / 82.8%` boilerplate** with `I3` active during the frozen-clock probe—beating every Paper-1 streaming arm on balanced `16k` recall.
+## Citation
 
----
+```bibtex
+@misc{wei2026gaugerope,
+  title={Non-Abelian Graded-Fiber Gauge Attention: Exact {$SO(3)\oplus 1$} Parallel Transport Inside Unmodified {FlashAttention-3}},
+  author={Wei, Peter},
+  year={2026},
+  howpublished={\url{https://github.com/metanoetes/gauge-rope}},
+  note={Release v1.0}
+}
+```
 
-## 5. Artifacts & Next Steps
-- Pre-registration: [`PREREG.md`](PREREG.md)
-- Core engines & tests: [`gauge_rope/graded_124m.py`](gauge_rope/graded_124m.py) · [`gauge_rope/layers.py`](gauge_rope/layers.py) · [`modal_gauge_124m.py`](modal_gauge_124m.py) · [`modal_autopsy_124m.py`](modal_autopsy_124m.py) · [`tests/`](tests/)
-- All 25 result JSONs: [`results/`](results/)
-- **Next milestone:** 3-seed `124M` confirmatory comparison with `λ_vault = 5×10⁻⁴` trained in (plus `85/15` prose+code & optional `O(4)` / reflection extension test for $S_5$) once Paper 1 `v0.5.0` grants are submitted.
+## License
+
+MIT License — see [`LICENSE`](LICENSE).
