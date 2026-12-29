@@ -528,10 +528,15 @@ def flash_spiral_sdpa(
     v_rot: torch.Tensor,
     clock: torch.Tensor,
     lambdas: torch.Tensor,
+    q_anchor: Optional[torch.Tensor] = None,
+    k_anchor: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
-    """100% unmodified is_causal=True SDPA with exact -lambda_h * (C_m - C_n) helical damping."""
+    """100% unmodified is_causal=True SDPA with exact -lambda_h * (C_m - C_n) helical damping
+    and optional write-once persistent anchor channel `+ q_anchor_{t} * k_anchor_{s}`."""
     _, H, _, D = q_rot.shape
-    D_aug = D + 2
+    has_anchor = (q_anchor is not None) and (k_anchor is not None)
+    extra = 3 if has_anchor else 2
+    D_aug = D + extra
     scale_fix = math.sqrt(D_aug / D)
     s = D_aug ** 0.25
 
@@ -539,9 +544,16 @@ def flash_spiral_sdpa(
     c = clock.unsqueeze(-1)
     ones = torch.full_like(c, s)
 
-    q_aug = torch.cat([q_rot * scale_fix, -lam * c * s, ones], dim=-1)
-    k_aug = torch.cat([k_rot, ones, lam * c * s], dim=-1)
-    v_pad = F.pad(v_rot, (0, 2), value=0.0)
+    if has_anchor:
+        assert q_anchor is not None and k_anchor is not None
+        q_aug = torch.cat(
+            [q_rot * scale_fix, -lam * c * s, ones, q_anchor * math.sqrt(D_aug)], dim=-1
+        )
+        k_aug = torch.cat([k_rot, ones, lam * c * s, k_anchor], dim=-1)
+    else:
+        q_aug = torch.cat([q_rot * scale_fix, -lam * c * s, ones], dim=-1)
+        k_aug = torch.cat([k_rot, ones, lam * c * s], dim=-1)
+    v_pad = F.pad(v_rot, (0, extra), value=0.0)
 
     out_aug = F.scaled_dot_product_attention(q_aug, k_aug, v_pad, is_causal=True)
     return out_aug[..., :D]
@@ -629,6 +641,8 @@ class CausalGaugeAttentionArm(nn.Module):
         "per_block_so2_qkv",
         "graded_so2_so3_cay2",
         "graded_so2_so3_cay2_stab",
+        "graded_so2_so3_cay2_anchor",
+        "graded_so2_so3_cay2_ssmax",
         "graded_so2_so3_cay2_larmor",
         "cope_baseline",
         "liere_1d",
@@ -786,6 +800,8 @@ class CausalGaugeAttentionArm(nn.Module):
         elif arm in (
             "graded_so2_so3_cay2",
             "graded_so2_so3_cay2_stab",
+            "graded_so2_so3_cay2_anchor",
+            "graded_so2_so3_cay2_ssmax",
             "graded_so2_so3_cay2_larmor",
             "geope_additive_qkv",
             "pairwise_additive_qkv",
@@ -815,6 +831,8 @@ class CausalGaugeAttentionArm(nn.Module):
             self._use_geope_additive = arm == "geope_additive_qkv"
             self._use_pairwise_additive = arm == "pairwise_additive_qkv"
             self._use_so3_qk_only = arm == "graded_so3_qk_only"
+            self._use_persistent_anchor = arm == "graded_so2_so3_cay2_anchor"
+            self._use_ssmax = arm == "graded_so2_so3_cay2_ssmax"
             d_gate = max(8, d_model // n_heads) if n_heads >= 2 else max(16, (d_model // 2) // n_heads)
             self.ema_gate = EMANoveltyGate(d_model, n_heads, d_gate=d_gate, max_gamma=0.88)
 
@@ -861,6 +879,19 @@ class CausalGaugeAttentionArm(nn.Module):
                 # Pure zero-base SO(3)+1 Lie generator on non-Abelian heads ONLY (half the scan chains!)
                 self.omega_proj = nn.Linear(d_model, self.n_na_heads * self.n_blocks * 3, bias=False)
                 nn.init.normal_(self.omega_proj.weight, mean=0.0, std=0.15 / math.sqrt(d_model))
+
+                if self._use_persistent_anchor:
+                    # Learned content-key persistent anchor inside unmodified SDPA (zero t==0 hard-coding!)
+                    self.anchor_proj = nn.Linear(d_model, self.n_na_heads, bias=True)
+                    nn.init.normal_(self.anchor_proj.weight, mean=0.0, std=0.02)
+                    nn.init.constant_(self.anchor_proj.bias, 0.0)
+                    # softplus(anchor_beta_raw) = 1.0 at init (exact log(1+t) dilution exponent, freely learnable)
+                    init_b = math.log(math.expm1(1.0))
+                    self.anchor_beta_raw = nn.Parameter(torch.full((self.n_na_heads,), init_b))
+                elif self._use_ssmax:
+                    # Learned query log(1+t) temperature scaling (SSMax, 1 scalar/head)
+                    init_s = math.log(math.expm1(0.20))
+                    self.ssmax_raw = nn.Parameter(torch.full((self.n_na_heads,), init_s))
             else:
                 self.graded_mode = "block"
                 self.n_ab_heads = 1
@@ -882,6 +913,14 @@ class CausalGaugeAttentionArm(nn.Module):
                 self.eps_logit = nn.Parameter(torch.log(torch.tensor([0.05]) / 0.95))
                 self.omega_proj = nn.Linear(d_model, self.b_na * 3, bias=False)
                 nn.init.normal_(self.omega_proj.weight, mean=0.0, std=0.15 / math.sqrt(d_model))
+
+                if self._use_persistent_anchor:
+                    self.anchor_proj = nn.Linear(d_model, 1, bias=True)
+                    nn.init.normal_(self.anchor_proj.weight, mean=0.0, std=0.02)
+                    nn.init.constant_(self.anchor_proj.bias, 0.0)
+                    self.anchor_beta_raw = nn.Parameter(torch.full((1,), math.log(math.expm1(1.0))))
+                elif self._use_ssmax:
+                    self.ssmax_raw = nn.Parameter(torch.full((1,), math.log(math.expm1(0.20))))
 
         elif arm in ("graded_124m_mixed", "graded_124m_nope_na", "graded_124m_pure_na", "graded_4role_hybrid"):
             # Role-Split 124M Mirror, Head-Purity, & Unified 4-Role Hybrid (for n_heads >= 4):
@@ -1120,6 +1159,8 @@ class CausalGaugeAttentionArm(nn.Module):
             if self.arm in (
                 "graded_so2_so3_cay2",
                 "graded_so2_so3_cay2_stab",
+                "graded_so2_so3_cay2_anchor",
+                "graded_so2_so3_cay2_ssmax",
                 "graded_so2_so3_cay2_larmor",
                 "geope_additive_qkv",
                 "pairwise_additive_qkv",
@@ -1308,6 +1349,8 @@ class CausalGaugeAttentionArm(nn.Module):
         elif self.arm in (
             "graded_so2_so3_cay2",
             "graded_so2_so3_cay2_stab",
+            "graded_so2_so3_cay2_anchor",
+            "graded_so2_so3_cay2_ssmax",
             "graded_so2_so3_cay2_larmor",
             "geope_additive_qkv",
             "pairwise_additive_qkv",
@@ -1367,11 +1410,28 @@ class CausalGaugeAttentionArm(nn.Module):
                     else:
                         v_na = quat_act_so3(g_l_inv, v[:, H_ab:].reshape(B, H_na, T, B4, 4)).reshape(B, H_na, T, Dh)
 
+                    q_anc: Optional[torch.Tensor] = None
+                    k_anc: Optional[torch.Tensor] = None
+                    if getattr(self, "_use_ssmax", False):
+                        log_t = torch.log1p(torch.arange(T, device=x.device, dtype=q_na.dtype)).view(1, 1, T, 1)
+                        s_na = F.softplus(self.ssmax_raw).to(q_na.dtype).view(1, H_na, 1, 1)
+                        q_na = q_na * (1.0 + s_na * log_t)
+                    elif getattr(self, "_use_persistent_anchor", False):
+                        log_t = torch.log1p(torch.arange(T, device=x.device, dtype=q_na.dtype)).view(1, 1, T, 1)
+                        beta_na = F.softplus(self.anchor_beta_raw).to(q_na.dtype).view(1, H_na, 1, 1)
+                        q_anc_na = (beta_na * log_t).expand(B, H_na, T, 1)
+                        k_anc_na = torch.sigmoid(self.anchor_proj(x)).transpose(1, 2).unsqueeze(-1).to(k_na.dtype)
+                        zeros_ab = torch.zeros((B, H_ab, T, 1), device=x.device, dtype=q_na.dtype)
+                        q_anc = torch.cat([zeros_ab, q_anc_na], dim=1)
+                        k_anc = torch.cat([zeros_ab, k_anc_na], dim=1)
+
                     # Single unified unmodified SDPA call across all H heads
                     q_t = torch.cat([q_ab, q_na], dim=1)
                     k_t = torch.cat([k_ab, k_na], dim=1)
                     v_t = torch.cat([v_ab, v_na], dim=1)
-                    attn_raw = flash_spiral_sdpa(q_t, k_t, v_t, fog_clock, lambdas)
+                    attn_raw = flash_spiral_sdpa(
+                        q_t, k_t, v_t, fog_clock, lambdas, q_anchor=q_anc, k_anchor=k_anc
+                    )
 
                     out_ab = apply_rotary(attn_raw[:, :H_ab], cos_ab, sin_ab)
                     if getattr(self, "_use_so3_qk_only", False):
@@ -1432,7 +1492,20 @@ class CausalGaugeAttentionArm(nn.Module):
                     q_t = torch.cat([q_ab, q_na], dim=-1)
                     k_t = torch.cat([k_ab, k_na], dim=-1)
                     v_t = torch.cat([v_ab, v_na], dim=-1)
-                    attn_raw = flash_spiral_sdpa(q_t, k_t, v_t, fog_clock, lambdas)
+                    q_anc_b: Optional[torch.Tensor] = None
+                    k_anc_b: Optional[torch.Tensor] = None
+                    if getattr(self, "_use_ssmax", False):
+                        log_t = torch.log1p(torch.arange(T, device=x.device, dtype=q_t.dtype)).view(1, 1, T, 1)
+                        s_na = F.softplus(self.ssmax_raw).to(q_t.dtype).view(1, H, 1, 1)
+                        q_t = q_t * (1.0 + s_na * log_t)
+                    elif getattr(self, "_use_persistent_anchor", False):
+                        log_t = torch.log1p(torch.arange(T, device=x.device, dtype=q_t.dtype)).view(1, 1, T, 1)
+                        beta_na = F.softplus(self.anchor_beta_raw).to(q_t.dtype).view(1, H, 1, 1)
+                        q_anc_b = (beta_na * log_t).expand(B, H, T, 1)
+                        k_anc_b = torch.sigmoid(self.anchor_proj(x)).transpose(1, 2).unsqueeze(-1).to(k_t.dtype)
+                    attn_raw = flash_spiral_sdpa(
+                        q_t, k_t, v_t, fog_clock, lambdas, q_anchor=q_anc_b, k_anchor=k_anc_b
+                    )
 
                     out_ab = apply_rotary(attn_raw[..., :d_ab], cos_ab, sin_ab)
                     if getattr(self, "_use_so3_qk_only", False):
