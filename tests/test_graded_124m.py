@@ -337,6 +337,7 @@ def test_124m_param_parity_fp32_apply_fp16_guard_and_modes() -> None:
             in (
                 "split_pure_so3_dekker_60_4",
                 "split_pure_so3_qk_only_dekker_60_4",
+                "split_4role_so3_hybrid_dekker_60_4",
                 "split_geope_additive_dekker_60_4",
                 "split_abelian_twin_dekker_60_4",
                 "split_conformal_abelian_dekker_60_4",

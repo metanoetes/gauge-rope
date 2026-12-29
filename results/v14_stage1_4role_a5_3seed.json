@@ -1,0 +1,272 @@
+{
+  "config": {
+    "tasks": [
+      "a5_compose"
+    ],
+    "arms": [
+      "graded_4role_hybrid"
+    ],
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "steps": 2500,
+    "batch_size": 64,
+    "n_eval": 1024,
+    "d_model": 64,
+    "n_layers": 2,
+    "device": "cpu",
+    "workers": 3,
+    "out": "results/v14_stage1_4role_a5_3seed.json"
+  },
+  "total_wall_sec": 217.81,
+  "summary": {
+    "a5_compose": {
+      "graded_4role_hybrid": {
+        "n_seeds": 3,
+        "params": 83030,
+        "d_ff": 124,
+        "id_L16": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_seed": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "ood_L48": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_seed": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "ood_L96": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_seed": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "ood_L192": {
+          "mean": 0.9883,
+          "std": 0.0112,
+          "per_seed": [
+            0.9893,
+            0.999,
+            0.9766
+          ]
+        },
+        "ood_L48_fill96": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_seed": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "L0_i_mag": {
+          "mean": 0.4256,
+          "std": 0.0702,
+          "per_seed": [
+            0.4212,
+            0.3577,
+            0.4978
+          ]
+        },
+        "L0_jk_nonabelian_mag": {
+          "mean": 0.3805,
+          "std": 0.0359,
+          "per_seed": [
+            0.3608,
+            0.3588,
+            0.422
+          ]
+        }
+      }
+    }
+  },
+  "runs": [
+    {
+      "task": "a5_compose",
+      "arm": "graded_4role_hybrid",
+      "seed": 0,
+      "n_heads": 4,
+      "d_ff": 124,
+      "params": 83030,
+      "steps": 2500,
+      "batch_size": 64,
+      "elapsed_sec": 214.01,
+      "loss_curve": [
+        2.3085,
+        0.0128,
+        0.0005,
+        0.0003,
+        0.0002,
+        0.0002,
+        0.0002,
+        0.0001,
+        0.0001,
+        0.0001
+      ],
+      "metrics": {
+        "id_L16": 1.0,
+        "ood_L48": 1.0,
+        "ood_L96": 1.0,
+        "ood_L192": 0.9893,
+        "ood_L48_fill96": 1.0,
+        "L0_i_mag": 0.4212,
+        "L0_jk_nonabelian_mag": 0.3608
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.0,
+          0.0,
+          0.267,
+          0.817
+        ],
+        "L0_lams": [
+          0.0,
+          0.0026,
+          0.0004,
+          0.0418
+        ],
+        "L1_eps": [
+          0.0,
+          0.0,
+          0.171,
+          0.827
+        ],
+        "L1_lams": [
+          0.0,
+          0.0028,
+          0.0006,
+          0.0525
+        ]
+      }
+    },
+    {
+      "task": "a5_compose",
+      "arm": "graded_4role_hybrid",
+      "seed": 1,
+      "n_heads": 4,
+      "d_ff": 124,
+      "params": 83030,
+      "steps": 2500,
+      "batch_size": 64,
+      "elapsed_sec": 212.09,
+      "loss_curve": [
+        1.9765,
+        0.0084,
+        0.0005,
+        0.0003,
+        0.0002,
+        0.0002,
+        0.0002,
+        0.0001,
+        0.0001,
+        0.0001
+      ],
+      "metrics": {
+        "id_L16": 1.0,
+        "ood_L48": 1.0,
+        "ood_L96": 1.0,
+        "ood_L192": 0.999,
+        "ood_L48_fill96": 1.0,
+        "L0_i_mag": 0.3577,
+        "L0_jk_nonabelian_mag": 0.3588
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.0,
+          0.0,
+          0.244,
+          0.832
+        ],
+        "L0_lams": [
+          0.0,
+          0.0027,
+          0.0004,
+          0.0442
+        ],
+        "L1_eps": [
+          0.0,
+          0.0,
+          0.166,
+          0.836
+        ],
+        "L1_lams": [
+          0.0,
+          0.0033,
+          0.0006,
+          0.0583
+        ]
+      }
+    },
+    {
+      "task": "a5_compose",
+      "arm": "graded_4role_hybrid",
+      "seed": 2,
+      "n_heads": 4,
+      "d_ff": 124,
+      "params": 83030,
+      "steps": 2500,
+      "batch_size": 64,
+      "elapsed_sec": 214.69,
+      "loss_curve": [
+        2.6789,
+        0.0669,
+        0.0005,
+        0.0003,
+        0.0002,
+        0.0002,
+        0.0001,
+        0.0001,
+        0.0001,
+        0.0001
+      ],
+      "metrics": {
+        "id_L16": 1.0,
+        "ood_L48": 1.0,
+        "ood_L96": 1.0,
+        "ood_L192": 0.9766,
+        "ood_L48_fill96": 1.0,
+        "L0_i_mag": 0.4978,
+        "L0_jk_nonabelian_mag": 0.422
+      },
+      "gate_stats": {
+        "L0_eps": [
+          0.0,
+          0.0,
+          0.294,
+          0.811
+        ],
+        "L0_lams": [
+          0.0,
+          0.0026,
+          0.0004,
+          0.0436
+        ],
+        "L1_eps": [
+          0.0,
+          0.0,
+          0.177,
+          0.826
+        ],
+        "L1_lams": [
+          0.0,
+          0.0029,
+          0.0006,
+          0.0522
+        ]
+      }
+    }
+  ]
+}

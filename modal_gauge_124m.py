@@ -2480,7 +2480,8 @@ if HAS_MODAL:
         mix_tag = f"_py{int(round(python_mix_frac * 100))}" if python_mix_frac > 0.0 else ""
         ckpt_dir = Path("/cache/gauge_checkpoints")
 
-        # 1. Exact GPU fp32 Triton fwd + bwd + KV parity check for `split_4role_so3_hybrid_dekker_60_4`
+        # 1. Exact GPU pure-fp32 (non-TF32) Triton fwd + bwd + KV parity check for `split_4role_so3_hybrid_dekker_60_4`
+        torch.set_float32_matmul_precision("highest")
         torch.manual_seed(1401)
         m_cpu = build_124m_model("split_4role_so3_hybrid_dekker_60_4").float()
         m_gpu = build_124m_model("split_4role_so3_hybrid_dekker_60_4").float()
@@ -2501,7 +2502,7 @@ if HAS_MODAL:
             (m_gpu.blocks[0].attn.qkv_compact.weight.grad.cpu() - m_cpu.blocks[0].attn.qkv_compact.weight.grad).norm().item()
             / max(1e-8, m_cpu.blocks[0].attn.qkv_compact.weight.grad.norm().item())
         )
-        # Verify KV cache parity on GPU fp32
+        # Verify KV cache parity on GPU pure fp32
         m_gpu.eval()
         with torch.no_grad():
             xg = x_chk.cuda()
@@ -2511,9 +2512,10 @@ if HAS_MODAL:
             decs = [l_pref] + [m_gpu.forward_with_kv_cache(xg[:, t : t + 1], cache) for t in range(20, 32)]
             lg_kv = torch.cat(decs, dim=1)
             kv_rel_err = float((lg_kv - lg_full[:, 19:, :]).norm().item() / max(1e-8, lg_full[:, 19:, :].norm().item()))
-        assert fwd_rel_err < 1e-4 and ax_grad_err < 1e-4 and qkv_grad_err < 1e-4 and kv_rel_err < 1e-4, (
-            f"4-role Triton parity failed: fwd={fwd_rel_err}, ax_g={ax_grad_err}, qkv_g={qkv_grad_err}, kv={kv_rel_err}"
+        assert fwd_rel_err < 1e-5 and ax_grad_err < 1e-5 and qkv_grad_err < 1e-5 and kv_rel_err < 1e-5, (
+            f"4-role Triton pure-fp32 parity failed: fwd={fwd_rel_err}, ax_g={ax_grad_err}, qkv_g={qkv_grad_err}, kv={kv_rel_err}"
         )
+        torch.set_float32_matmul_precision("high")
         triton_parity = {
             "arm": "split_4role_so3_hybrid_dekker_60_4",
             "params": m_cpu.count_parameters(),
