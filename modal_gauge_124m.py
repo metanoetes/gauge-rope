@@ -923,27 +923,30 @@ def forward_124m_short_operator_diagnostic(
         lambdas = attn.get_lambdas_full()
         eff_split = bool(attn.split_bf16 and qkv.dtype == torch.bfloat16)
         vault_dekker = attn.vault_lambda > 0.0
+        rot_na_v = attn.role3_mode != "so3_qk_only"
+        n_na_v_heads = 1 if attn.role3_mode == "so3_4role_hybrid" else -1
+        eff_v_heads = (attn.n_graded if n_na_v_heads < 0 else n_na_v_heads) if rot_na_v else 0
         layer_op = operator_mode if (perturb_layer is None or li == perturb_layer) else "ordered"
 
         if layer_op == "ordered":
             g_l_na = fast_cayley_quat_scan(omega_na)
             q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
                 qkv, g_l_na, clock, lambdas, attn.inv_freq,
-                attn.n_vault, attn.n_abelian, attn.n_na_blocks, eff_split, vault_dekker, True,
+                attn.n_vault, attn.n_abelian, attn.n_na_blocks, eff_split, vault_dekker, rot_na_v, n_na_v_heads,
             )
             attn_out = F.scaled_dot_product_attention(q_64, k_64, v_64, is_causal=True)
             out_btd = _graded_out_64_fwd_op(
-                attn_out, g_l_na, clock, attn.inv_freq, attn.n_vault, attn.n_abelian, attn.n_na_blocks, True
+                attn_out, g_l_na, clock, attn.inv_freq, attn.n_vault, attn.n_abelian, attn.n_na_blocks, rot_na_v, n_na_v_heads,
             )
         elif layer_op == "geope_additive":
             g_l_na = quat_exp(torch.cumsum(log_quat_cayley(omega_na), dim=3))
             q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
                 qkv, g_l_na, clock, lambdas, attn.inv_freq,
-                attn.n_vault, attn.n_abelian, attn.n_na_blocks, eff_split, vault_dekker, True,
+                attn.n_vault, attn.n_abelian, attn.n_na_blocks, eff_split, vault_dekker, rot_na_v, n_na_v_heads,
             )
             attn_out = F.scaled_dot_product_attention(q_64, k_64, v_64, is_causal=True)
             out_btd = _graded_out_64_fwd_op(
-                attn_out, g_l_na, clock, attn.inv_freq, attn.n_vault, attn.n_abelian, attn.n_na_blocks, True
+                attn_out, g_l_na, clock, attn.inv_freq, attn.n_vault, attn.n_abelian, attn.n_na_blocks, rot_na_v, n_na_v_heads,
             )
         else:
             # First run Roles 1 & 2 identically via identity quaternion on Role 3, then replace Role 3 with exact O(T^2) pairwise exp(sum_{j=s+1}^t log U_j)
@@ -951,7 +954,7 @@ def forward_124m_short_operator_diagnostic(
             g_id[..., 0] = 1.0
             q_64, k_64, v_64 = _graded_qkv_60_4_fwd_op(
                 qkv, g_id, clock, lambdas, attn.inv_freq,
-                attn.n_vault, attn.n_abelian, attn.n_na_blocks, eff_split, vault_dekker, True,
+                attn.n_vault, attn.n_abelian, attn.n_na_blocks, eff_split, vault_dekker, rot_na_v, n_na_v_heads,
             )
             attn_out = F.scaled_dot_product_attention(q_64, k_64, v_64, is_causal=True)
             h_na_start = attn.n_vault + attn.n_abelian
@@ -975,13 +978,21 @@ def forward_124m_short_operator_diagnostic(
             scores = scores.masked_fill(causal_mask, float("-inf"))
             weights = torch.softmax(scores, dim=-1)  # (B, H_na, T, T)
 
-            v_rot = quat_act_so3(h_ts, v_blk.unsqueeze(2))
-            o_content = (weights.unsqueeze(-1).unsqueeze(-1) * v_rot).sum(dim=3).reshape(B, h_na, T, 60)
+            if eff_v_heads >= h_na:
+                v_rot = quat_act_so3(h_ts, v_blk.unsqueeze(2))
+                o_content = (weights.unsqueeze(-1).unsqueeze(-1) * v_rot).sum(dim=3).reshape(B, h_na, T, 60)
+            elif eff_v_heads <= 0:
+                o_content = torch.matmul(weights, v_na[..., :60])
+            else:
+                v_rot_hi = quat_act_so3(h_ts[:, :eff_v_heads], v_blk[:, :eff_v_heads].unsqueeze(2))
+                o_hi = (weights[:, :eff_v_heads].unsqueeze(-1).unsqueeze(-1) * v_rot_hi).sum(dim=3).reshape(B, eff_v_heads, T, 60)
+                o_lo = torch.matmul(weights[:, eff_v_heads:], v_na[:, eff_v_heads:, :, :60])
+                o_content = torch.cat([o_hi, o_lo], dim=1)
             o_dekker = torch.matmul(weights, v_na[..., 60:64])
             attn_out = attn_out.clone()
             attn_out[:, s_na] = torch.cat([o_content, o_dekker], dim=-1).to(attn_out.dtype)
             out_btd = _graded_out_64_fwd_op(
-                attn_out, g_id, clock, attn.inv_freq, attn.n_vault, attn.n_abelian, attn.n_na_blocks, True
+                attn_out, g_id, clock, attn.inv_freq, attn.n_vault, attn.n_abelian, attn.n_na_blocks, rot_na_v, n_na_v_heads,
             )
 
         x = x + attn.o_proj(out_btd)
