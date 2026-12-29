@@ -641,6 +641,7 @@ class CausalGaugeAttentionArm(nn.Module):
         "per_block_so2_qkv",
         "graded_so2_so3_cay2",
         "graded_so2_so3_cay2_stab",
+        "graded_so2_so3_cay2_fixed_sink",
         "graded_so2_so3_cay2_anchor",
         "graded_so2_so3_cay2_ssmax",
         "graded_so2_so3_cay2_larmor",
@@ -800,6 +801,7 @@ class CausalGaugeAttentionArm(nn.Module):
         elif arm in (
             "graded_so2_so3_cay2",
             "graded_so2_so3_cay2_stab",
+            "graded_so2_so3_cay2_fixed_sink",
             "graded_so2_so3_cay2_anchor",
             "graded_so2_so3_cay2_ssmax",
             "graded_so2_so3_cay2_larmor",
@@ -831,6 +833,7 @@ class CausalGaugeAttentionArm(nn.Module):
             self._use_geope_additive = arm == "geope_additive_qkv"
             self._use_pairwise_additive = arm == "pairwise_additive_qkv"
             self._use_so3_qk_only = arm == "graded_so3_qk_only"
+            self._use_fixed_sink = arm == "graded_so2_so3_cay2_fixed_sink"
             self._use_persistent_anchor = arm == "graded_so2_so3_cay2_anchor"
             self._use_ssmax = arm == "graded_so2_so3_cay2_ssmax"
             d_gate = max(8, d_model // n_heads) if n_heads >= 2 else max(16, (d_model // 2) // n_heads)
@@ -1159,6 +1162,7 @@ class CausalGaugeAttentionArm(nn.Module):
             if self.arm in (
                 "graded_so2_so3_cay2",
                 "graded_so2_so3_cay2_stab",
+                "graded_so2_so3_cay2_fixed_sink",
                 "graded_so2_so3_cay2_anchor",
                 "graded_so2_so3_cay2_ssmax",
                 "graded_so2_so3_cay2_larmor",
@@ -1349,6 +1353,7 @@ class CausalGaugeAttentionArm(nn.Module):
         elif self.arm in (
             "graded_so2_so3_cay2",
             "graded_so2_so3_cay2_stab",
+            "graded_so2_so3_cay2_fixed_sink",
             "graded_so2_so3_cay2_anchor",
             "graded_so2_so3_cay2_ssmax",
             "graded_so2_so3_cay2_larmor",
@@ -1416,6 +1421,15 @@ class CausalGaugeAttentionArm(nn.Module):
                         log_t = torch.log1p(torch.arange(T, device=x.device, dtype=q_na.dtype)).view(1, 1, T, 1)
                         s_na = F.softplus(self.ssmax_raw).to(q_na.dtype).view(1, H_na, 1, 1)
                         q_na = q_na * (1.0 + s_na * log_t)
+                    elif getattr(self, "_use_fixed_sink", False):
+                        # Zero-learning fixed positional sink at t=0: q_anc(t) = log(1+t), k_anc(j) = 1[j == 0] (+0 params)
+                        log_t = torch.log1p(torch.arange(T, device=x.device, dtype=q_na.dtype)).view(1, 1, T, 1)
+                        q_anc_na = log_t.expand(B, H_na, T, 1)
+                        k_anc_na = torch.zeros((B, H_na, T, 1), device=x.device, dtype=k_na.dtype)
+                        k_anc_na[:, :, 0, :] = 1.0
+                        zeros_ab = torch.zeros((B, H_ab, T, 1), device=x.device, dtype=q_na.dtype)
+                        q_anc = torch.cat([zeros_ab, q_anc_na], dim=1)
+                        k_anc = torch.cat([zeros_ab, k_anc_na], dim=1)
                     elif getattr(self, "_use_persistent_anchor", False):
                         log_t = torch.log1p(torch.arange(T, device=x.device, dtype=q_na.dtype)).view(1, 1, T, 1)
                         beta_na = F.softplus(self.anchor_beta_raw).to(q_na.dtype).view(1, H_na, 1, 1)
@@ -1498,6 +1512,11 @@ class CausalGaugeAttentionArm(nn.Module):
                         log_t = torch.log1p(torch.arange(T, device=x.device, dtype=q_t.dtype)).view(1, 1, T, 1)
                         s_na = F.softplus(self.ssmax_raw).to(q_t.dtype).view(1, H, 1, 1)
                         q_t = q_t * (1.0 + s_na * log_t)
+                    elif getattr(self, "_use_fixed_sink", False):
+                        log_t = torch.log1p(torch.arange(T, device=x.device, dtype=q_t.dtype)).view(1, 1, T, 1)
+                        q_anc_b = log_t.expand(B, H, T, 1)
+                        k_anc_b = torch.zeros((B, H, T, 1), device=x.device, dtype=k_t.dtype)
+                        k_anc_b[:, :, 0, :] = 1.0
                     elif getattr(self, "_use_persistent_anchor", False):
                         log_t = torch.log1p(torch.arange(T, device=x.device, dtype=q_t.dtype)).view(1, 1, T, 1)
                         beta_na = F.softplus(self.anchor_beta_raw).to(q_t.dtype).view(1, H, 1, 1)

@@ -49,18 +49,22 @@ def test_flash_spiral_sdpa_anchor_channel_exact_algebraic_identity() -> None:
 
 
 def test_v16_autonomous_arms_strict_causality_and_fast_forward_parity() -> None:
-    """Verify `graded_so2_so3_cay2_anchor` and `_ssmax` are strictly causal, parameter-matched,
-    and match `forward_v16_autonomous` to `< 1e-5`."""
+    """Verify `graded_so2_so3_cay2_fixed_sink`, `_anchor`, and `_ssmax` are strictly causal,
+    parameter-matched, and match `forward_v16_autonomous` to `< 1e-5`."""
     torch.manual_seed(1611)
     x = torch.randint(0, 6, (3, 24))
     x[:, 0] = 6
     x_fut = x.clone()
     x_fut[:, 12:] = (x_fut[:, 12:] + 1) % 6
 
-    p_ref = GaugeCausalTransformer(vocab_size=8, n_classes=60, arm="graded_so2_so3_cay2_stab", param_match=True).count_parameters()
-    for arm in ("graded_so2_so3_cay2_anchor", "graded_so2_so3_cay2_ssmax"):
+    m_base = GaugeCausalTransformer(vocab_size=8, n_classes=60, arm="graded_so2_so3_cay2_stab", param_match=True).eval()
+    p_ref = m_base.count_parameters()
+    for arm in ("graded_so2_so3_cay2_fixed_sink", "graded_so2_so3_cay2_anchor", "graded_so2_so3_cay2_ssmax"):
         m = GaugeCausalTransformer(vocab_size=8, n_classes=60, arm=arm, param_match=True).eval()
-        assert abs(m.count_parameters() - p_ref) <= 256, f"Param mismatch for {arm}: {m.count_parameters()} vs {p_ref}"
+        if arm == "graded_so2_so3_cay2_fixed_sink":
+            assert m.count_parameters() == p_ref, f"fixed_sink must add +0 params: {m.count_parameters()} vs {p_ref}"
+        else:
+            assert abs(m.count_parameters() - p_ref) <= 256, f"Param mismatch for {arm}: {m.count_parameters()} vs {p_ref}"
         with torch.no_grad():
             lg_all, _ = m(x, return_all_positions=True)
             lg_fut, _ = m(x_fut, return_all_positions=True)
@@ -69,6 +73,16 @@ def test_v16_autonomous_arms_strict_causality_and_fast_forward_parity() -> None:
             lg_last = m(x)[0]
             res_v16 = forward_v16_autonomous(m, x)
             assert float((lg_last - res_v16["logits"]).abs().max().item()) < 1e-5
+
+            if arm == "graded_so2_so3_cay2_fixed_sink":
+                # Verify inference-only fixed sink on baseline with identical weights matches fixed_sink arm,
+                # and disabling fixed sink recovers exact unmodified baseline!
+                m_base.load_state_dict(m.state_dict())
+                lg_inf = forward_v16_autonomous(m_base, x, force_fixed_sink=True)["logits"]
+                assert float((lg_last - lg_inf).abs().max().item()) < 1e-5
+                lg_base = m_base(x)[0]
+                lg_abl = forward_v16_autonomous(m, x, disable_autonomous_scaling=True)["logits"]
+                assert float((lg_base - lg_abl).abs().max().item()) < 1e-5
 
 
 def test_v16_matched_swirl_and_rigid_so3_exact_invariants() -> None:
@@ -143,4 +157,23 @@ def test_v16_dilution_and_drift_fits_reproducible_from_committed_jsons() -> None
     assert saved["v15_longest_horizon_pooled_exact"]["start_restore_only"]["correct"] == 848
     assert saved["v15_longest_horizon_pooled_exact"]["snap32_plus_start_restore"]["correct"] == 1846
     assert saved["v15_longest_horizon_pooled_exact"]["exact_plus_start_restore"]["correct"] == 1847
+
+
+def test_v16_matched_perturbation_intervals_reproducible_from_committed_json() -> None:
+    """Verify `results/v16_matched_perturbation_intervals.json` matches deterministic recomputation."""
+    import json
+    from pathlib import Path
+    from analyze_v16_matched_perturbation_intervals import compute_v16_c1_intervals
+
+    repo = Path(__file__).resolve().parent.parent
+    saved = json.loads((repo / "results" / "v16_matched_perturbation_intervals.json").read_text())
+    recomp = compute_v16_c1_intervals()
+    assert saved == recomp
+    fw_m1 = saved["comparisons"]["both_so3"]["fw_5M_nll"]["vs_M1_swirl"]
+    assert fw_m1["n_seeds_I2b_gt_ctrl"] == 3
+    assert fw_m1["paired_diff"]["t95_excludes_zero"] is True
+    assert fw_m1["ratio"]["log_t95_excludes_one"] is True
+    slow_lam_m1 = saved["comparisons"]["slow_qkv"]["lambada_ppl"]["vs_M1_swirl"]
+    assert slow_lam_m1["paired_diff"]["t95_excludes_zero"] is False
+    assert slow_lam_m1["ratio"]["valid"] is False
 

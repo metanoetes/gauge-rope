@@ -77,9 +77,10 @@ def _last_layer_final_token_block_v16(
     blk: torch.nn.Module,
     x: torch.Tensor,
     disable_autonomous_scaling: bool = False,
+    force_fixed_sink: bool = False,
 ) -> torch.Tensor:
     """Exact O(T) final-token forward for Layer-1 `graded_mode == 'head'` blocks,
-    supporting `graded_so2_so3_cay2_stab`, `_anchor`, and `_ssmax` with `< 1e-5` parity."""
+    supporting `graded_so2_so3_cay2_stab`, `_fixed_sink`, `_anchor`, and `_ssmax` with `< 1e-5` parity."""
     B, T, _ = x.shape
     attn = blk.attn
     assert attn.graded_mode == "head"
@@ -131,7 +132,9 @@ def _last_layer_final_token_block_v16(
     sc_na = torch.matmul(q_na_last, k_na.transpose(-1, -2)).squeeze(2) * scale
     sc_na = sc_na - lambdas[H_ab:].view(1, H_na, 1) * (clk_na[:, :, -1:] - clk_na)
 
-    if (not disable_autonomous_scaling) and getattr(attn, "_use_persistent_anchor", False):
+    if (not disable_autonomous_scaling) and (force_fixed_sink or getattr(attn, "_use_fixed_sink", False)):
+        sc_na[:, :, 0] = sc_na[:, :, 0] + math.log1p(T - 1)
+    elif (not disable_autonomous_scaling) and getattr(attn, "_use_persistent_anchor", False):
         log_last = math.log1p(T - 1)
         beta_na = F.softplus(attn.anchor_beta_raw).to(sc_na.dtype).view(1, H_na, 1)
         k_anc_na = torch.sigmoid(attn.anchor_proj(xn)).transpose(1, 2).to(sc_na.dtype)  # (B, H_na, T)
@@ -155,6 +158,7 @@ def forward_v16_autonomous(
     proto_snap_quats: Optional[Dict[Tuple[int, int], torch.Tensor]] = None,
     snap_every: int = 32,
     disable_autonomous_scaling: bool = False,
+    force_fixed_sink: bool = False,
     return_step_u: bool = False,
 ) -> Dict[str, torch.Tensor]:
     """Exact forward pass for Stage-1 `Gauge-RoPE` / `anchor` / `ssmax` with:
@@ -214,10 +218,20 @@ def forward_v16_autonomous(
     k_anc_na0: Optional[torch.Tensor] = None
     beta_na0: Optional[torch.Tensor] = None
 
+    use_fixed_sink0 = force_fixed_sink or getattr(attn0, "_use_fixed_sink", False)
     if (not disable_autonomous_scaling) and getattr(attn0, "_use_ssmax", False):
         log_t = torch.log1p(torch.arange(T, device=x.device, dtype=q_na0.dtype)).view(1, 1, T, 1)
         s_na = F.softplus(attn0.ssmax_raw).to(q_na0.dtype).view(1, H_na, 1, 1)
         q_na0 = q_na0 * (1.0 + s_na * log_t)
+    elif use_fixed_sink0:
+        if not disable_autonomous_scaling:
+            log_t = torch.log1p(torch.arange(T, device=x.device, dtype=q_na0.dtype)).view(1, 1, T, 1)
+            q_anc_na0 = log_t.expand(B, H_na, T, 1)
+            k_anc_na0 = torch.zeros((B, H_na, T, 1), device=x.device, dtype=k_na0.dtype)
+            k_anc_na0[:, :, 0, :] = 1.0
+            zeros_ab = torch.zeros((B, H_ab, T, 1), device=x.device, dtype=q_na0.dtype)
+            q_anc0 = torch.cat([zeros_ab, q_anc_na0], dim=1)
+            k_anc0 = torch.cat([zeros_ab, k_anc_na0], dim=1)
     elif getattr(attn0, "_use_persistent_anchor", False):
         k_anc_na0 = torch.sigmoid(attn0.anchor_proj(xn0)).transpose(1, 2).unsqueeze(-1).to(k_na0.dtype)
         beta_na0 = F.softplus(attn0.anchor_beta_raw).to(q_na0.dtype).view(1, H_na, 1, 1)
@@ -233,7 +247,9 @@ def forward_v16_autonomous(
     lam_na0 = lambdas0[H_ab:].view(1, H_na, 1)
     scores_last = torch.matmul(q_na0[:, :, -1:, :], k_na0.transpose(-1, -2)).squeeze(2) / math.sqrt(Dh)
     scores_last = scores_last - lam_na0 * (clk_na0[:, :, -1:] - clk_na0)
-    if (not disable_autonomous_scaling) and (k_anc_na0 is not None) and (beta_na0 is not None):
+    if (not disable_autonomous_scaling) and use_fixed_sink0:
+        scores_last[:, :, 0] = scores_last[:, :, 0] + math.log1p(T - 1)
+    elif (not disable_autonomous_scaling) and (k_anc_na0 is not None) and (beta_na0 is not None):
         scores_last = scores_last + (beta_na0.squeeze(-1) * math.log1p(T - 1)) * k_anc_na0.squeeze(-1)
     w_last = torch.softmax(scores_last, dim=-1)
     obs_start_l0 = w_last[:, :, 0]
@@ -256,7 +272,10 @@ def forward_v16_autonomous(
         x, _ = blk(x, return_diagnostics=False)
 
     x_final = _last_layer_final_token_block_v16(
-        model.blocks[-1], x, disable_autonomous_scaling=disable_autonomous_scaling
+        model.blocks[-1],
+        x,
+        disable_autonomous_scaling=disable_autonomous_scaling,
+        force_fixed_sink=force_fixed_sink,
     )
     logits_final = model.head(model.final_norm(x_final))
 
@@ -411,6 +430,7 @@ def eval_v16_batch(
     proto_snap_quats: Optional[Dict[Tuple[int, int], torch.Tensor]] = None,
     snap_every: int = 32,
     disable_autonomous_scaling: bool = False,
+    force_fixed_sink: bool = False,
 ) -> Dict[str, Any]:
     model.eval()
     N = x.shape[0]
@@ -427,6 +447,7 @@ def eval_v16_batch(
             proto_snap_quats=proto_snap_quats,
             snap_every=snap_every,
             disable_autonomous_scaling=disable_autonomous_scaling,
+            force_fixed_sink=force_fixed_sink,
         )
         logits = res["logits"]
         corr_list.append((logits.argmax(dim=-1) == yb).cpu().numpy())

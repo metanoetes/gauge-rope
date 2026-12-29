@@ -399,6 +399,7 @@ def make_fig2() -> None:
 def make_fig2b() -> None:
     v15 = load_json("v15_stage1_causal_dilution_and_stabilization.json")
     v16 = load_json("v16_stage1_autonomous_anchor.json")["summary"]
+    v16_fs = load_json("v16_stage1_fixed_sink_baseline.json")["summary"]
     rr = v15["summary"]["random_restoration"]
     ss = v15["summary"]["short_suppression"]
     va = v15["summary"]["same_network_value_ablation"]
@@ -409,7 +410,7 @@ def make_fig2b() -> None:
     )
     fig.subplots_adjust(wspace=0.31)
 
-    # Panel A: Direct Causal START-Mass Restoration & V16-M1 Autonomous Readout (Random Words, L=192..4096)
+    # Panel A: Direct Causal START-Mass Restoration & V16-M1 Autonomous / Fixed-Sink Readout (Random Words, L=192..4096)
     lens_r = [192, 512, 1024, 2048, 4096]
     def _r_arr(mode):
         m = np.array([rr[f"L{L}"][mode]["clf_acc"]["mean"] * 100 for L in lens_r])
@@ -422,21 +423,23 @@ def make_fig2b() -> None:
     m_ctrl, _ = _r_arr("live_rand_nonstart_both_final")
     m_ssmax = np.array([v16["graded_so2_so3_cay2_ssmax"]["random_words"][f"L{L}"]["live"]["pooled_acc"] * 100 for L in lens_r])
     m_anc = np.array([v16["graded_so2_so3_cay2_anchor"]["random_words"][f"L{L}"]["live"]["pooled_acc"] * 100 for L in lens_r])
+    m_fs_inf = np.array([v16_fs["baseline_infer_fixed_sink"]["random_words"][f"L{L}"]["live"]["pooled_acc"] * 100 for L in lens_r])
 
-    ax1.plot(lens_r, m_snap_st, color=C_HYB, marker="D", ms=4.3, lw=2.0, label="Live + snap32 + START (100% @ 4k)")
-    ax1.plot(lens_r, m_st_both, color=C_SO3, marker="o", ms=4.1, lw=1.8, ls="--", label="Live + START shift (99.5% @ 4k)")
-    ax1.plot(lens_r, m_ssmax, color="#7C3AED", marker="*", ms=5.8, lw=1.85, label="Auto SSMax, 0 shift (96.4% @ 4k)")
-    ax1.plot(lens_r, m_anc, color=C_TWIN, marker="^", ms=4.0, lw=1.55, ls="-.", label="Auto Anchor, 0 shift (91.4% @ 4k)")
-    ax1.plot(lens_r, m_live, color=C_ROPE, marker="s", ms=4.1, lw=1.8, label="Unmodified live (9.2% @ 4k)")
+    ax1.plot(lens_r, m_snap_st, color=C_HYB, marker="D", ms=4.2, lw=1.95, label="Live + snap32 + START (100% @ 4k)")
+    ax1.plot(lens_r, m_fs_inf, color="#059669", marker="P", ms=4.4, lw=1.65, ls=":", label="Infer fixed sink +0p (99.6% @ 4k)")
+    ax1.plot(lens_r, m_st_both, color=C_SO3, marker="o", ms=3.9, lw=1.6, ls="--", label="Live + START shift (99.5% @ 4k)")
+    ax1.plot(lens_r, m_ssmax, color="#7C3AED", marker="*", ms=5.6, lw=1.8, label="SSMax +4sc, pos-agn. (96.4%)")
+    ax1.plot(lens_r, m_anc, color=C_TWIN, marker="^", ms=3.9, lw=1.45, ls="-.", label="Anchor +8p, h1-only (91.4%)")
+    ax1.plot(lens_r, m_live, color=C_ROPE, marker="s", ms=4.0, lw=1.8, label="Unmodified live (9.2% @ 4k)")
     ax1.fill_between(lens_r, np.clip(m_live - s_live, 0, 100), np.clip(m_live + s_live, 0, 100), color=C_ROPE, alpha=0.14)
-    ax1.plot(lens_r, m_ctrl, color=C_DYARN, marker="v", ms=3.9, lw=1.4, ls=":", label="Random non-START ctrl (1.0%)")
+    ax1.plot(lens_r, m_ctrl, color=C_DYARN, marker="v", ms=3.8, lw=1.35, ls=":", label="Random non-START ctrl (1.0%)")
 
     ax1.annotate(
-        "Auto 96.4% / 91.4% (0 shift)\nManual +90.2 pp (694/1)",
-        xy=(4096, 95.0), xytext=(1250, 62.0),
-        fontsize=5.4, fontweight="bold", color=C_SO3, ha="center",
+        "+0p fixed sink: 99.6%\nSSMax: 96.4% | Anc: 91.4%",
+        xy=(4096, 96.0), xytext=(1700, 68.0),
+        fontsize=5.2, fontweight="bold", color=C_SO3, ha="center",
         bbox=dict(boxstyle="round,pad=0.20", facecolor="#ECFDF5", edgecolor=C_SO3, lw=0.65),
-        arrowprops=dict(arrowstyle="->", color=C_SO3, lw=0.95, connectionstyle="arc3,rad=-0.15"),
+        arrowprops=dict(arrowstyle="->", color=C_SO3, lw=0.9, connectionstyle="arc3,rad=-0.12"),
     )
 
     ax1.set_xscale("log", base=2)
@@ -446,8 +449,8 @@ def make_fig2b() -> None:
     ax1.set_yticks([0, 20, 40, 60, 80, 100])
     ax1.set_xlabel("Random $A_5$ Length $L$ (log; $n{=}256$/seed @ 4k)")
     ax1.set_ylabel("Classifier Accuracy (%)")
-    ax1.set_title("(A) Causal & Autonomous START", pad=6, fontsize=9.1)
-    ax1.legend(loc="lower left", bbox_to_anchor=(0.01, 0.08), fontsize=4.9, frameon=True, framealpha=0.96, labelspacing=0.22)
+    ax1.set_title("(A) Causal, Fixed-Sink & SSMax", pad=6, fontsize=9.1)
+    ax1.legend(loc="lower left", bbox_to_anchor=(0.01, 0.08), fontsize=4.65, frameon=True, framealpha=0.96, labelspacing=0.18)
 
     # Panel B: Short-Horizon Suppression Mirror (L=16 zero drift vs Live L=192..4096) + Same-Net V-Ablation Callout
     b_vals = np.array([0.44, 0.23, 0.13, 0.067, 0.036])
