@@ -123,3 +123,24 @@ def test_v16_matched_swirl_and_rigid_so3_exact_invariants() -> None:
         st_rg = audit_perturbed_geometry_and_match(m, [x], "matched_rigid_so3", u1_m, phi_m)
         assert abs(st_sw["fast_qk_h1"]["l2_rms_ratio_vs_i2b"] - 1.0) < 1e-4
         assert abs(st_rg["fast_qk_h1"]["l2_rms_ratio_vs_i2b"] - 1.0) < 1e-3
+
+
+def test_v16_dilution_and_drift_fits_reproducible_from_committed_jsons() -> None:
+    """Verify `results/v16_dilution_and_drift_fits.json` matches direct recomputation from raw v14/v15 JSONs."""
+    import json
+    from pathlib import Path
+    from analyze_v16_dilution_and_drift_fits import compute_all_fits
+
+    repo = Path(__file__).resolve().parent.parent
+    saved = json.loads((repo / "results" / "v16_dilution_and_drift_fits.json").read_text())
+    recomp = compute_all_fits()
+    assert saved == recomp
+    assert abs(saved["dilution_law_v14"]["l16_plugin"]["c"] - 147.9344) < 1e-3
+    assert abs(saved["dilution_law_v14"]["l16_plugin"]["unseen_max_abs_err_pp"] - 0.8315) < 1e-3
+    assert abs(saved["dilution_law_v15"]["l16_plugin"]["c"] - 151.5393) < 1e-3
+    assert saved["v15_longest_horizon_pooled_exact"]["live"]["correct"] == 88
+    assert saved["v15_longest_horizon_pooled_exact"]["snap32_only"]["correct"] == 188
+    assert saved["v15_longest_horizon_pooled_exact"]["start_restore_only"]["correct"] == 848
+    assert saved["v15_longest_horizon_pooled_exact"]["snap32_plus_start_restore"]["correct"] == 1846
+    assert saved["v15_longest_horizon_pooled_exact"]["exact_plus_start_restore"]["correct"] == 1847
+

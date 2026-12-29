@@ -17,7 +17,7 @@
 | **`V15-M1a`** | Exact logit-shift `START` restoration rescues `L=4,096` by `>= +40 pp` (`>=90%` w/ exact gen) while non-`START` control stays `<10%`; `L=16` suppression to `b=0.036` collapses to `<30%` | **PASS (3/3)** | `L=4,096` (`768` words): `live` `9.25%` → **`live + START(both) = 99.48%`** (`+90.23 pp`, `694` rescued / `1` broken, margin `-4.63 -> +8.11`), `exact + START = 100.00%`, non-`START` control **`1.04%`**; `L=16` `b=0.036` collapses `100.0%` → **`7.6%`** (`1,419/1,536` broken) |
 | **`V15-M1b`** | Same-network Value-only ablation inside trained `Gauge-RoPE` (exact Layer-0 $\alpha_{t,s}$ bitwise frozen) collapses `L=16..192` to `<10%` | **PASS (3/3)** | Disabling `V` transport collapses `L=16/48/96/192` to **`1.4% / 2.5% / 1.4% / 2.5%`** (exact `1/60` chance, $\alpha_{t,0}$ bitwise unchanged); symmetric control disabling `Q/K` rotation stays **`100.0% / 100.0% / 100.0% / 99.8%`**! |
 | **`V15-M2a`** | Full constant-generator repeat coverage at `L=2,040, 4,080` (`180` ord-3 / `120` ord-5 per seed) + exact `L=192` paired coexistence count | **COMPLETE** | Full `540` ord-3 (`3` moves) & `360` ord-5 (`2` moves) at `L=2,040` and `L=4,080`; exact `repeat_order3` `L=192` `probe_right_and_clf_wrong = 196 / 540` (sharpening `>= 185/540`) |
-| **`V15-M2b`** | Zero-training `L=16`-prototype periodic geodesic snap (`K=32`) + `START` restoration rescues `repeat_order3` (`L=4,080`) & `random` (`L=4,096`) from `<6%` to `>=85%` (`3/3`) | **PASS (3/3)** | **`1,846 / 1,848` (`99.89%`) across ALL 4 suites at `L=4,080–4,096`** (`256×` train length, zero exact generators, zero OOD data!): `random` `100.00%` (`768/768`), `repeat_order3` `99.81%` (`539/540`), `repeat_order5` `99.72%` (`359/360`), `alt_inverse` `100.00%` (`180/180`)! |
+| **`V15-M2b`** | Zero-training `L=16`-prototype periodic geodesic snap (`K=32`) + `START` restoration rescues `repeat_order3` (`L=4,080`) & `random` (`L=4,096`) from `<6%` to `>=85%` (`3/3`) | **PASS (3/3)** | **`1,846 / 1,848` (`99.89%`) across ALL 4 suites at `L=4,080–4,096`** (`170.7×` max train moves / `256×` `L=16` calibration length, zero exact generators applied in snapping, zero OOD data!): `random` `100.00%` (`768/768`), `repeat_order3` `99.81%` (`539/540`), `repeat_order5` `99.72%` (`359/360`), `alt_inverse` `100.00%` (`180/180`)! |
 | **`V15-C1`** | `124M` `4-Role Hybrid` true `3×3` SVD `er` (`>1.80` for genuine 3D Slow `QKV`), commutator angles, head-selective `I2b` knockouts, & unconfounded `T=64` on `Hybrid` + `Q/K-only` | **PASS (3/3)** | **Refutes 1D collapse:** Slow `QKV` `er = 2.017 ± 0.072` (`3/3 > 1.80`), commutator angle `33.27°` (`p90 = 104.9°`), `slow_qkv_only_I2b` positive `3/3` on every LM/code metric (`FW +0.0016`, `LAMBADA +1.381 PPL`, `Py >=12 +0.0054`); `fast_qk_only_I2b` carries `~91%` of FW damage (`+0.0222`); `T=64` within-interval FW share rises to `50.8%` (`Hybrid`) / `56.5%` (`Q/K-only`)! |
 
 ---
@@ -71,17 +71,17 @@ Disabling covariant Value transport collapses accuracy to exact random chance (`
 
 - **Closed `PREREG_V14` Coverage Gap:** Evaluated ALL 3 order-3 generators (`180`/seed = `540` total) and ALL 2 order-5 generators (`120`/seed = `360` total) uniformly through `L = 2,040` and `L = 4,080`.
 - **Exact Paired Coexistence at `repeat_order3` `L = 192` (`540` total):** Live classifier `43.52%`, internal linear probe `77.78%`, exact paired `probe_right_and_clf_wrong = 196 / 540` (sharpening the reviewer's `>= 185/540` aggregate lower bound).
-- **2×2 Factorization of Ballistic Drift vs. Softmax Dilution at `L = 4,080–4,096` (`256×` training length, ZERO exact generators, ZERO OOD calibration, ZERO retraining):**
+- **2×2 Factorization of Ballistic Drift vs. Softmax Dilution at `L = 4,080–4,096` (`170.7×` max training moves / `256×` `L=16` calibration length; *v1.6 erratum:* pooled Grand Total rows corrected from rounded estimates `4.71 / 10.06 / 45.94%` to exact integer counts `88/1,848 = 4.76%`, `188/1,848 = 10.17%`, `848/1,848 = 45.89%`):**
 
 | Suite (`L`, Total $N$) | `live` (err) | `snap32` only (err) | `start_restore` only | **`snap32 + start_restore`** (`both` / `sel`) | `exact + start_restore` |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`random`** (`L=4,096`, $768$) | `9.25%` (`11.57°`) | `9.51%` (`0.18°`) | `99.48%` | **`100.00%`** (`768/768`) / `94.66%` | `100.00%` |
+| **`random`** (`L=4,096`, $768$) | `9.24%` (`11.57°`) | `9.51%` (`0.18°`) | `99.48%` | **`100.00%`** (`768/768`) / `94.66%` | `100.00%` |
 | **`repeat_order3`** (`L=4,080`, $540$) | `1.48%` (`100.48°`) | `17.59%` (`4.11°`) | `2.41%` | **`99.81%`** (`539/540`) / `94.44%` | `100.00%` |
 | **`repeat_order5`** (`L=4,080`, $360$) | `1.94%` (`106.10°`) | `3.89%` (`1.54°`) | `17.22%` | **`99.72%`** (`359/360`) / `90.00%` | `99.72%` |
 | **`alt_inverse_g4g5`** (`L=4,096`, $180$) | `1.11%` (`128.12°`) | `3.33%` (`0.34°`) | `5.00%` | **`100.00%`** (`180/180`) / `95.00%` | `100.00%` |
-| **Grand Total (`L=4,080–4,096`, $1{,}848$)** | **`4.71%`** | **`10.06%`** | **`45.94%`** | **`99.89%` (`1,846 / 1,848`)** | **`99.95%` (`1,847 / 1,848`)** |
+| **Grand Total (`L=4,080–4,096`, $1{,}848$)** | **`4.76%`** (`88/1,848`) | **`10.17%`** (`188/1,848`) | **`45.89%`** (`848/1,848`) | **`99.89%` (`1,846 / 1,848`)** | **`99.95%` (`1,847 / 1,848`)** |
 
-On ballistic repeats (`repeat_order3/5`, `alt_inverse`), curing drift alone (`snap32`, `3.3%–17.6%`) or dilution alone (`start_restore`, `2.4%–17.2%`) fails, whereas combining BOTH zero-training `L=16` mechanisms achieves **`99.72%–100.00%`** across all 4 suites at `256×` training length!
+On ballistic repeats (`repeat_order3/5`, `alt_inverse`), curing drift alone (`snap32`, `3.3%–17.6%`) or dilution alone (`start_restore`, `2.4%–17.2%`) fails, whereas combining BOTH `L=16`-calibrated mechanisms achieves **`99.72%–100.00%`** across all 4 suites at `170.7×` max training moves (`256×` `L=16` calibration length)! *(Note: `v1.5` block selection checked `mean_gen_angle_err_deg < 5°` against $I_{60}$, while `v1.6` confirms a strictly geometry-free `l16_val_proto_acc > 10%` rule agrees on `72/72` blocks across all 9 models.)*
 
 ---
 

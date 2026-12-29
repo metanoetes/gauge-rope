@@ -335,8 +335,10 @@ def make_fig2() -> None:
     g_ex_m, _ = _series("graded_so2_so3_cay2_stab", "exact_sub_aligned", "clf_acc")
     g_st1_m, _ = _series("graded_so2_so3_cay2_stab", "live", "start_mass_selected_head")
 
-    # 1-parameter dilution model anchored strictly at L=16
-    c_dil = 16.0 * g_st1_m[0] / (1.0 - g_st1_m[0])
+    # 1-parameter dilution model anchored strictly at L=16 (loaded verbatim from committed v16_dilution_and_drift_fits.json)
+    fits = load_json("v16_dilution_and_drift_fits.json")
+    c_dil = float(fits["dilution_law_v14"]["l16_plugin"]["c"])
+    max_err_dil = float(fits["dilution_law_v14"]["l16_plugin"]["unseen_max_abs_err_pp"])
     l_dense = np.geomspace(16.0, 4096.0, 200)
     pred_dil = c_dil / (c_dil + l_dense)
 
@@ -359,7 +361,7 @@ def make_fig2() -> None:
     ax4.fill_between(x_o3_full, c_o3_l_full * 100, c_o3_e_full * 100, color="#FECACA", alpha=0.40)
 
     ax4.plot(lens_rw, g_st1_m * 100, color=C_TWIN, marker="^", ms=4.0, lw=0.0, zorder=6, label="Observed $\\alpha_{\\mathrm{START}}$ (90.2%$\\to$3.6%)")
-    ax4.plot(l_dense, pred_dil * 100, color=C_TWIN, lw=1.6, ls="-.", zorder=5, label=f"$c/(c{{+}}L)$ fit ($c{{=}}{c_dil:.1f}$, max err 0.83 pp)")
+    ax4.plot(l_dense, pred_dil * 100, color=C_TWIN, lw=1.6, ls="-.", zorder=5, label=f"$c/(c{{+}}L)$ fit ($c{{=}}{c_dil:.1f}$, max err {max_err_dil:.2f} pp)")
 
     ax4.annotate(
         "+72.0 pp drift rescue\n(exact $I_{60}$ @ $L{=}510$)",
@@ -369,7 +371,7 @@ def make_fig2() -> None:
         arrowprops=dict(arrowstyle="->", color=C_DYARN, lw=0.9, connectionstyle="arc3,rad=0.14"),
     )
     ax4.annotate(
-        "$\\alpha_{\\mathrm{START}}(L) = c/(c+L)$\n0.831 pp max err ($L{=}48..4\\mathrm{k}$)",
+        f"$\\alpha_{{\\mathrm{{START}}}}(L) = c/(c+L)$\n{max_err_dil:.3f} pp max err ($L{{=}}48..4\\mathrm{{k}}$)",
         xy=(1024, 13.4), xytext=(1750, 56.0),
         fontsize=5.6, fontweight="bold", color=C_TWIN, ha="center",
         bbox=dict(boxstyle="round,pad=0.20", facecolor="#F0F9FF", edgecolor=C_TWIN, lw=0.65),
@@ -396,17 +398,18 @@ def make_fig2() -> None:
 # ---------------------------------------------------------------------------
 def make_fig2b() -> None:
     v15 = load_json("v15_stage1_causal_dilution_and_stabilization.json")
+    v16 = load_json("v16_stage1_autonomous_anchor.json")["summary"]
     rr = v15["summary"]["random_restoration"]
     ss = v15["summary"]["short_suppression"]
     va = v15["summary"]["same_network_value_ablation"]
     st = v15["summary"]["structured_full_coverage_and_stabilization"]
 
     fig, (ax1, ax2, ax3) = plt.subplots(
-        1, 3, figsize=(11.6, 3.82), gridspec_kw={"width_ratios": [1.14, 1.08, 1.24]}
+        1, 3, figsize=(11.6, 3.82), gridspec_kw={"width_ratios": [1.16, 1.06, 1.24]}
     )
     fig.subplots_adjust(wspace=0.31)
 
-    # Panel A: Direct Causal START-Mass Restoration (Random Words, L=192..4096)
+    # Panel A: Direct Causal START-Mass Restoration & V16-M1 Autonomous Readout (Random Words, L=192..4096)
     lens_r = [192, 512, 1024, 2048, 4096]
     def _r_arr(mode):
         m = np.array([rr[f"L{L}"][mode]["clf_acc"]["mean"] * 100 for L in lens_r])
@@ -414,24 +417,24 @@ def make_fig2b() -> None:
         return m, s
 
     m_live, s_live = _r_arr("live")
-    m_ex, _ = _r_arr("exact_sub")
-    m_st_sel, _ = _r_arr("live_start_restore_sel_final")
     m_st_both, _ = _r_arr("live_start_restore_both_final")
     m_snap_st, _ = _r_arr("live_snap32_plus_start_both_final")
     m_ctrl, _ = _r_arr("live_rand_nonstart_both_final")
+    m_ssmax = np.array([v16["graded_so2_so3_cay2_ssmax"]["random_words"][f"L{L}"]["live"]["pooled_acc"] * 100 for L in lens_r])
+    m_anc = np.array([v16["graded_so2_so3_cay2_anchor"]["random_words"][f"L{L}"]["live"]["pooled_acc"] * 100 for L in lens_r])
 
-    ax1.plot(lens_r, m_snap_st, color=C_HYB, marker="D", ms=4.5, lw=2.1, label="Live + snap32 + START (100% @ 4k)")
-    ax1.plot(lens_r, m_st_both, color=C_SO3, marker="o", ms=4.3, lw=1.9, ls="--", label="Live + START (both, 99.5% @ 4k)")
-    ax1.plot(lens_r, m_st_sel, color=C_TWIN, marker="^", ms=4.0, lw=1.4, ls="-.", label="Live + START (sel head, 88.7%)")
-    ax1.plot(lens_r, m_live, color=C_ROPE, marker="s", ms=4.2, lw=1.8, label="Unmodified live (9.3% @ 4k)")
+    ax1.plot(lens_r, m_snap_st, color=C_HYB, marker="D", ms=4.3, lw=2.0, label="Live + snap32 + START (100% @ 4k)")
+    ax1.plot(lens_r, m_st_both, color=C_SO3, marker="o", ms=4.1, lw=1.8, ls="--", label="Live + START shift (99.5% @ 4k)")
+    ax1.plot(lens_r, m_ssmax, color="#7C3AED", marker="*", ms=5.8, lw=1.85, label="Auto SSMax, 0 shift (96.4% @ 4k)")
+    ax1.plot(lens_r, m_anc, color=C_TWIN, marker="^", ms=4.0, lw=1.55, ls="-.", label="Auto Anchor, 0 shift (91.4% @ 4k)")
+    ax1.plot(lens_r, m_live, color=C_ROPE, marker="s", ms=4.1, lw=1.8, label="Unmodified live (9.2% @ 4k)")
     ax1.fill_between(lens_r, np.clip(m_live - s_live, 0, 100), np.clip(m_live + s_live, 0, 100), color=C_ROPE, alpha=0.14)
-    ax1.plot(lens_r, m_ex, color="#0F172A", marker="x", ms=4.2, lw=1.2, ls=":", label="Exact $I_{60}$ only (9.6% @ 4k)")
-    ax1.plot(lens_r, m_ctrl, color=C_DYARN, marker="v", ms=4.0, lw=1.5, ls=":", label="Random non-START ctrl (1.0%)")
+    ax1.plot(lens_r, m_ctrl, color=C_DYARN, marker="v", ms=3.9, lw=1.4, ls=":", label="Random non-START ctrl (1.0%)")
 
     ax1.annotate(
-        "+90.2 pp rescue @ 4k\n(694 rescued, 1 broken)",
-        xy=(4096, 98.0), xytext=(1250, 62.0),
-        fontsize=5.8, fontweight="bold", color=C_SO3, ha="center",
+        "Auto 96.4% / 91.4% (0 shift)\nManual +90.2 pp (694/1)",
+        xy=(4096, 95.0), xytext=(1250, 62.0),
+        fontsize=5.4, fontweight="bold", color=C_SO3, ha="center",
         bbox=dict(boxstyle="round,pad=0.20", facecolor="#ECFDF5", edgecolor=C_SO3, lw=0.65),
         arrowprops=dict(arrowstyle="->", color=C_SO3, lw=0.95, connectionstyle="arc3,rad=-0.15"),
     )
@@ -443,8 +446,8 @@ def make_fig2b() -> None:
     ax1.set_yticks([0, 20, 40, 60, 80, 100])
     ax1.set_xlabel("Random $A_5$ Length $L$ (log; $n{=}256$/seed @ 4k)")
     ax1.set_ylabel("Classifier Accuracy (%)")
-    ax1.set_title("(A) Causal START Restoration", pad=6, fontsize=9.1)
-    ax1.legend(loc="lower left", bbox_to_anchor=(0.01, 0.08), fontsize=5.15, frameon=True, framealpha=0.96, labelspacing=0.24)
+    ax1.set_title("(A) Causal & Autonomous START", pad=6, fontsize=9.1)
+    ax1.legend(loc="lower left", bbox_to_anchor=(0.01, 0.08), fontsize=4.9, frameon=True, framealpha=0.96, labelspacing=0.22)
 
     # Panel B: Short-Horizon Suppression Mirror (L=16 zero drift vs Live L=192..4096) + Same-Net V-Ablation Callout
     b_vals = np.array([0.44, 0.23, 0.13, 0.067, 0.036])
@@ -517,8 +520,8 @@ def make_fig2b() -> None:
 
     ax3.text(
         0.50, 0.81,
-        "256× horizon: 1,846/1,848 (99.89%) cured via $L{=}16$ artifacts",
-        transform=ax3.transAxes, ha="center", va="top", fontsize=4.9, fontweight="bold", color="#065F46",
+        "170.7× max train (256× cal): 99.89% manual / 99.08% auto+snap32",
+        transform=ax3.transAxes, ha="center", va="top", fontsize=4.65, fontweight="bold", color="#065F46",
         bbox=dict(boxstyle="round,pad=0.18", facecolor="#ECFDF5", edgecolor=C_HYB, lw=0.65),
     )
 
@@ -831,13 +834,17 @@ def make_fig4() -> None:
     hyb_f_er = np.mean([r["true_geometry_fineweb"]["per_head"]["fast_qk_h1"]["effective_rank_mean"] for r in v15_c1["hybrid_per_seed"]])
     hyb_s_ca = np.mean([r["true_geometry_fineweb"]["per_head"]["slow_qkv_h0"]["comm_angle_deg_mean"] for r in v15_c1["hybrid_per_seed"]])
     hyb_f_ca = np.mean([r["true_geometry_fineweb"]["per_head"]["fast_qk_h1"]["comm_angle_deg_mean"] for r in v15_c1["hybrid_per_seed"]])
+    v16_c1 = load_json("v16_hybrid_matched_perturbation.json")["delta_summary"]
+    fw_i2b = v16_c1["both_so3_I2b"]["fw_5M_nll"]["mean"]
+    fw_m1 = v16_c1["both_so3_M1_swirl"]["fw_5M_nll"]["mean"]
+    fw_m2 = v16_c1["both_so3_M2_rigid_so3"]["fw_5M_nll"]["mean"]
     ax4.text(
         0.02, 0.72,
-        f"4-Role True 3D (FW):\n"
+        f"4-Role True 3D & Matched Ctrl (FW):\n"
         f"Slow QKV: er={hyb_s_er:.2f}, {hyb_s_ca:.1f}° comm\n"
         f"Fast Q/K: er={hyb_f_er:.2f}, {hyb_f_ca:.1f}° comm\n"
-        f"I2b $\\Delta$FW: +.0016 (Slow) / +.0222 (Fast)",
-        transform=ax4.transAxes, ha="left", va="top", fontsize=5.05, color="#0F172A",
+        f"Both $\\Delta$FW: I2b +{fw_i2b:.4f} vs M1 +{fw_m1:.4f} / M2 +{fw_m2:.4f}",
+        transform=ax4.transAxes, ha="left", va="top", fontsize=4.85, color="#0F172A",
         bbox=dict(boxstyle="round,pad=0.22", facecolor="#ECFDF5", edgecolor=C_HYB, lw=0.65),
     )
 

@@ -27,6 +27,12 @@ Guy~E. Blelloch.
 \newblock Technical Report CMU-CS-90-190, School of Computer Science, Carnegie
   Mellon University, 1990.
 
+\bibitem{brandoit2026nfsm}
+Julien Brandoit, Arthur Fyon, Thomas Braipson, Thomas Clara, Fran{\c{c}}ois
+  De~Geeter, Pierre Sacr{\'e}, Damien Ernst, and Guillaume Drion.
+\newblock Length-independent state tracking under a parallel scan.
+\newblock {\em arXiv preprint arXiv:2609.32447}, 2026.
+
 \bibitem{dao2024mamba2}
 Tri Dao and Albert Gu.
 \newblock Transformers are {SSM}s: Generalized models and efficient algorithms
@@ -92,6 +98,11 @@ William Merrill, Jackson Petty, and Ashish Sabharwal.
 \newblock The illusion of state in state-space models.
 \newblock In {\em International Conference on Machine Learning (ICML)}, 2024.
 
+\bibitem{nakanishi2025ssmax}
+Ken~M. Nakanishi.
+\newblock Scalable-softmax is superior for attention.
+\newblock {\em arXiv preprint arXiv:2501.19399}, 2025.
+
 \bibitem{ostmeier2024liere}
 Sophie Ostmeier, Brian Axelrod, Maya Varma, Michael~E. Moseley, Akshay~S.
   Chaudhari, and Curtis Langlotz.
@@ -112,6 +123,15 @@ Bowen Peng, Jeffrey Quesnelle, Honglu Fan, and Enrico Shippole.
 \newblock {YaRN}: Efficient context window extension of large language models.
 \newblock In {\em International Conference on Learning Representations (ICLR)},
   2024.
+
+\bibitem{qiu2025gated}
+Zihan Qiu, Zekun Wang, Bo~Zheng, Zeyu Huang, Kaiyue Wen, Songlin Yang, Rui Men,
+  Le~Yu, Fei Huang, Suozhi Huang, Dayiheng Liu, Jingren Zhou, and Junyang Lin.
+\newblock Gated attention for large language models: Non-linearity, sparsity,
+  and attention-sink-free.
+\newblock In {\em Advances in Neural Information Processing Systems (NeurIPS)},
+  2025.
+\newblock Oral; arXiv:2505.06708.
 
 \bibitem{shah2024flashattention3}
 Jay Shah, Ganesh Bikshandi, Ying Zhang, Vijay Thakkar, Pradeep Ramani, and Tri
@@ -147,6 +167,13 @@ Peter Wei.
   transport inside unmodified {FlashAttention}.
 \newblock \url{https://github.com/metanoetes/state-gated-rope}, 2026.
 \newblock Release v0.6.0.
+
+\bibitem{xiao2024streamingllm}
+Guangxuan Xiao, Yuandong Tian, Beidi Chen, Song Han, and Mike Lewis.
+\newblock Efficient streaming language models with attention sinks.
+\newblock In {\em International Conference on Learning Representations (ICLR)},
+  2024.
+\newblock arXiv:2309.17453.
 
 \bibitem{yang2025gateddeltanet}
 Songlin Yang, Jan Kautz, and Ali Hatamizadeh.
