@@ -1,5 +1,8 @@
 # `gauge-rope` — Non-Abelian Graded-Fiber Gauge Attention (`SO(3)⊕1`) Inside Unmodified FlashAttention
 
+> [!IMPORTANT]
+> **Consolidated Successor Repository (`2026-12-29`):** Active development and the unified $O(T)$ + $O(1)$ non-Abelian $SO(3)\oplus 1$ manuscript (`Gauge-RoPE` + `Gauge-GDN`, strictly symmetric 3-seed $360^\circ$ panoramas, and live H100 $T{=}1$ decode scaling) now live in **[`metanoetes/gauge-sequence-models`](https://github.com/metanoetes/gauge-sequence-models)**. This repository is preserved immutably at `v1.6.2` as the standalone `Gauge-RoPE` provenance archive (all Stage 1–4 code, `PREREG_*.md` files, `71/71` unit tests, and raw JSON artifacts remain intact).
+
 [![Release](https://img.shields.io/badge/release-v1.6.2-teal.svg)](PAPER.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
