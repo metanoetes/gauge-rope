@@ -57,19 +57,16 @@ Riccardo Grazzi, Julien Siems, J{\"o}rg K.~H. Franke, Arber Zela, Frank Hutter,
 \newblock In {\em International Conference on Learning Representations (ICLR)},
   2025.
 
+\bibitem{ji2025gaugeattention}
+Zhongping Ji.
+\newblock {GaugeAttention}: Holonomic self-attention in curved space.
+\newblock {\em arXiv preprint arXiv:2506.07405}, 2025.
+
 \bibitem{jia2026liessm}
 Zeyu Jia.
 \newblock Non-commutative lie-algebraic state-space models: Finite-division
   variety laws, semidirect cascades, and gradient saddle escape.
 \newblock {\em arXiv preprint arXiv:2610.00329}, 2026.
-
-\bibitem{kazemnejad2023nope}
-Amirhossein Kazemnejad, Inkit Padhi, Karthikeyan Natesan~Ramamurthy, Payel Das,
-  and Siva Reddy.
-\newblock The impact of positional encoding on length generalization in
-  transformers.
-\newblock In {\em Advances in Neural Information Processing Systems (NeurIPS)},
-  2023.
 
 \bibitem{libner2026so3rope}
 Christian Libner, Chase van~de Geijn, Alexander~S. Ecker, and Maurice Weiler.
@@ -171,6 +168,12 @@ Yupu Yao and Bowen Yang.
 \newblock {GeoPE}: A unified geometric positional embedding for structured
   tensors.
 \newblock {\em arXiv preprint arXiv:2512.04963}, 2025.
+
+\bibitem{zhang2026cosets}
+Zhiyu Zhang and Yupeng Li.
+\newblock Tracking states or tracking cosets? an algebraic account of learned
+  state tracking.
+\newblock {\em arXiv preprint arXiv:2609.29951}, 2026.
 
 \bibitem{zhou2026quatrope}
 Shengli Zhou, Minghang Zheng, Feng Zheng, and Yang Liu.

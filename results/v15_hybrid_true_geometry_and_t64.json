@@ -1,0 +1,1655 @@
+{
+  "wall_sec": 506.18,
+  "est_usd": 0.603,
+  "hybrid_per_seed": [
+    {
+      "seed": 0,
+      "parity": {
+        "wrap_bf16_rel_err": 0.0,
+        "t64_fp32_ord_rel_err": 0.0
+      },
+      "u1_calibration_source": "train_505M.bin tail (32x1024, disjoint from all val/test splits)",
+      "u1_split_cosine": {
+        "fineweb_all": 0.9878,
+        "fineweb_slow_qkv": 0.9836,
+        "fineweb_fast_qk": 0.992,
+        "python_all": 0.8683
+      },
+      "true_geometry_fineweb": {
+        "overall_effective_rank_mean": 2.0245,
+        "per_head": {
+          "slow_qkv_h0": {
+            "effective_rank_mean": 2.0618,
+            "effective_rank_min_block": 1.1263,
+            "effective_rank_max_block": 2.9813,
+            "effective_rank_by_layer": [
+              1.9934,
+              2.0523,
+              2.0091,
+              1.9657,
+              2.1279,
+              2.12,
+              1.9828,
+              1.7823,
+              2.1468,
+              2.244,
+              2.1541,
+              2.1636
+            ],
+            "rank23_energy_mean": 0.2688,
+            "s2_over_s1_mean": 0.4796,
+            "s3_over_s1_mean": 0.3731,
+            "step_angle_deg_mean": 71.589,
+            "consec_abs_sin_mean": 0.5551,
+            "quat_comm_norm_mean": 0.26301,
+            "comm_angle_deg_mean": 31.194,
+            "comm_angle_deg_median": 9.765,
+            "comm_angle_deg_p90": 100.792,
+            "holonomy_div_deg_mean": 123.614
+          },
+          "fast_qk_h1": {
+            "effective_rank_mean": 1.9871,
+            "effective_rank_min_block": 1.0268,
+            "effective_rank_max_block": 2.9521,
+            "effective_rank_by_layer": [
+              1.8818,
+              1.7704,
+              2.1691,
+              2.2384,
+              2.1697,
+              1.9409,
+              1.5637,
+              2.0389,
+              2.0928,
+              2.0225,
+              1.7683,
+              2.1885
+            ],
+            "rank23_energy_mean": 0.2441,
+            "s2_over_s1_mean": 0.4526,
+            "s3_over_s1_mean": 0.339,
+            "step_angle_deg_mean": 120.05,
+            "consec_abs_sin_mean": 0.5196,
+            "quat_comm_norm_mean": 0.41156,
+            "comm_angle_deg_mean": 49.166,
+            "comm_angle_deg_median": 29.393,
+            "comm_angle_deg_p90": 135.228,
+            "holonomy_div_deg_mean": 125.002
+          }
+        }
+      },
+      "true_geometry_python": {
+        "overall_effective_rank_mean": 1.842,
+        "per_head": {
+          "slow_qkv_h0": {
+            "effective_rank_mean": 1.815,
+            "effective_rank_min_block": 1.0335,
+            "effective_rank_max_block": 2.9486,
+            "effective_rank_by_layer": [
+              2.023,
+              2.0579,
+              1.7312,
+              2.0531,
+              2.0211,
+              2.1475,
+              1.9181,
+              1.59,
+              1.696,
+              1.4157,
+              1.1976,
+              1.9289
+            ],
+            "rank23_energy_mean": 0.201,
+            "s2_over_s1_mean": 0.3991,
+            "s3_over_s1_mean": 0.2809,
+            "step_angle_deg_mean": 84.488,
+            "consec_abs_sin_mean": 0.4658,
+            "quat_comm_norm_mean": 0.22704,
+            "comm_angle_deg_mean": 26.838,
+            "comm_angle_deg_median": 7.717,
+            "comm_angle_deg_p90": 86.585,
+            "holonomy_div_deg_mean": 123.502
+          },
+          "fast_qk_h1": {
+            "effective_rank_mean": 1.869,
+            "effective_rank_min_block": 1.0287,
+            "effective_rank_max_block": 2.9457,
+            "effective_rank_by_layer": [
+              1.8155,
+              1.8515,
+              1.8978,
+              2.1445,
+              2.1473,
+              1.857,
+              1.7086,
+              1.941,
+              1.5278,
+              1.8396,
+              1.7036,
+              1.9936
+            ],
+            "rank23_energy_mean": 0.2139,
+            "s2_over_s1_mean": 0.4271,
+            "s3_over_s1_mean": 0.2856,
+            "step_angle_deg_mean": 130.29,
+            "consec_abs_sin_mean": 0.4479,
+            "quat_comm_norm_mean": 0.34123,
+            "comm_angle_deg_mean": 40.749,
+            "comm_angle_deg_median": 16.055,
+            "comm_angle_deg_p90": 126.8,
+            "holonomy_div_deg_mean": 125.4
+          }
+        }
+      },
+      "head_selective_knockouts": {
+        "baseline": {
+          "fw_5M_nll": 3.5131,
+          "wt103_ppl": 60.984,
+          "lambada_ppl": 174.472,
+          "lambada_acc": 0.1591,
+          "py_all_nll": 1.6466,
+          "py_indent8_nll": 2.7758,
+          "py_indent12_nll": 2.8692,
+          "doc16k_q4_vm_nll": 3.5633
+        },
+        "slow_qkv_only_I2b": {
+          "fw_5M_nll": 3.5141,
+          "wt103_ppl": 61.1,
+          "lambada_ppl": 176.407,
+          "lambada_acc": 0.1582,
+          "py_all_nll": 1.6484,
+          "py_indent8_nll": 2.7795,
+          "py_indent12_nll": 2.8746,
+          "doc16k_q4_vm_nll": 3.567
+        },
+        "fast_qk_only_I2b": {
+          "fw_5M_nll": 3.5376,
+          "wt103_ppl": 62.339,
+          "lambada_ppl": 172.758,
+          "lambada_acc": 0.1576,
+          "py_all_nll": 1.7518,
+          "py_indent8_nll": 3.5098,
+          "py_indent12_nll": 3.6385,
+          "doc16k_q4_vm_nll": 3.5979
+        },
+        "both_so3_I2b": {
+          "fw_5M_nll": 3.5386,
+          "wt103_ppl": 62.418,
+          "lambada_ppl": 175.177,
+          "lambada_acc": 0.1554,
+          "py_all_nll": 1.753,
+          "py_indent8_nll": 3.5373,
+          "py_indent12_nll": 3.6674,
+          "doc16k_q4_vm_nll": 3.6023
+        },
+        "slow_qkv_only_I2a": {
+          "fw_5M_nll": 3.5141,
+          "wt103_ppl": 61.11,
+          "lambada_ppl": 176.967,
+          "lambada_acc": 0.1587,
+          "py_all_nll": 1.6487,
+          "py_indent8_nll": 2.7805,
+          "py_indent12_nll": 2.8757,
+          "doc16k_q4_vm_nll": 3.567
+        }
+      },
+      "t64_unconfounded": {
+        "seed": 0,
+        "T": 64,
+        "n_seqs": 256,
+        "n_layers": 12,
+        "fineweb": {
+          "end_to_end": {
+            "ordered": 3.98619,
+            "pairwise_additive": 3.98994,
+            "geope_additive": 3.99268,
+            "delta_pairwise_minus_ordered": 0.00375,
+            "delta_geope_minus_ordered": 0.00649,
+            "delta_geope_minus_pairwise": 0.00274,
+            "within_interval_share": 0.578
+          },
+          "frozen_stream_all_layers": {
+            "ordered": 3.98619,
+            "pairwise_additive": 3.98983,
+            "geope_additive": 3.99244,
+            "delta_pairwise_minus_ordered": 0.00363,
+            "delta_geope_minus_ordered": 0.00625,
+            "delta_geope_minus_pairwise": 0.00261,
+            "within_interval_share": 0.5817
+          },
+          "single_layer_frozen_stream": {
+            "per_layer_delta_pairwise_minus_ordered": [
+              0.0004,
+              -1e-05,
+              9e-05,
+              0.0013,
+              -0.0003,
+              0.00046,
+              7e-05,
+              -9e-05,
+              -0.00013,
+              -9e-05,
+              0.00137,
+              -6e-05
+            ],
+            "per_layer_delta_geope_minus_ordered": [
+              0.00052,
+              0.00027,
+              0.0005,
+              0.00258,
+              -8e-05,
+              0.0006,
+              4e-05,
+              2e-05,
+              -0.00019,
+              -0.00012,
+              0.00139,
+              2e-05
+            ],
+            "sum_delta_pairwise_minus_ordered": 0.00301,
+            "sum_delta_geope_minus_ordered": 0.00555,
+            "sum_delta_geope_minus_pairwise": 0.00254,
+            "sum_within_interval_share": 0.5423
+          }
+        },
+        "python": {
+          "end_to_end": {
+            "ordered": 2.33529,
+            "pairwise_additive": 2.36299,
+            "geope_additive": 2.41702,
+            "delta_pairwise_minus_ordered": 0.0277,
+            "delta_geope_minus_ordered": 0.08173,
+            "delta_geope_minus_pairwise": 0.05403,
+            "within_interval_share": 0.3389
+          },
+          "frozen_stream_all_layers": {
+            "ordered": 2.33529,
+            "pairwise_additive": 2.36197,
+            "geope_additive": 2.41074,
+            "delta_pairwise_minus_ordered": 0.02668,
+            "delta_geope_minus_ordered": 0.07545,
+            "delta_geope_minus_pairwise": 0.04877,
+            "within_interval_share": 0.3536
+          },
+          "single_layer_frozen_stream": {
+            "per_layer_delta_pairwise_minus_ordered": [
+              0.01871,
+              -2e-05,
+              0.00022,
+              -0.00019,
+              0.00025,
+              0.00648,
+              2e-05,
+              -0.0001,
+              0.00021,
+              -0.00018,
+              -0.00016,
+              -5e-05
+            ],
+            "per_layer_delta_geope_minus_ordered": [
+              0.05962,
+              0.00027,
+              0.00199,
+              5e-05,
+              0.00022,
+              0.01069,
+              -9e-05,
+              -0.00015,
+              0.00011,
+              -0.00027,
+              -1e-05,
+              -0.00013
+            ],
+            "sum_delta_pairwise_minus_ordered": 0.02519,
+            "sum_delta_geope_minus_ordered": 0.0723,
+            "sum_delta_geope_minus_pairwise": 0.04711,
+            "sum_within_interval_share": 0.3484
+          }
+        }
+      }
+    },
+    {
+      "seed": 1,
+      "parity": {
+        "wrap_bf16_rel_err": 0.0,
+        "t64_fp32_ord_rel_err": 0.0
+      },
+      "u1_calibration_source": "train_505M.bin tail (32x1024, disjoint from all val/test splits)",
+      "u1_split_cosine": {
+        "fineweb_all": 0.987,
+        "fineweb_slow_qkv": 0.989,
+        "fineweb_fast_qk": 0.985,
+        "python_all": 0.7842
+      },
+      "true_geometry_fineweb": {
+        "overall_effective_rank_mean": 2.0379,
+        "per_head": {
+          "slow_qkv_h0": {
+            "effective_rank_mean": 2.0559,
+            "effective_rank_min_block": 1.0624,
+            "effective_rank_max_block": 2.9545,
+            "effective_rank_by_layer": [
+              1.7573,
+              1.9682,
+              2.0438,
+              2.2239,
+              2.0965,
+              2.0735,
+              2.2416,
+              1.9945,
+              2.1905,
+              2.019,
+              1.9841,
+              2.0773
+            ],
+            "rank23_energy_mean": 0.2705,
+            "s2_over_s1_mean": 0.4934,
+            "s3_over_s1_mean": 0.3564,
+            "step_angle_deg_mean": 74.104,
+            "consec_abs_sin_mean": 0.5405,
+            "quat_comm_norm_mean": 0.27111,
+            "comm_angle_deg_mean": 32.189,
+            "comm_angle_deg_median": 10.081,
+            "comm_angle_deg_p90": 104.156,
+            "holonomy_div_deg_mean": 124.166
+          },
+          "fast_qk_h1": {
+            "effective_rank_mean": 2.02,
+            "effective_rank_min_block": 1.1131,
+            "effective_rank_max_block": 2.9492,
+            "effective_rank_by_layer": [
+              2.2679,
+              1.7359,
+              2.1663,
+              2.1113,
+              2.0628,
+              2.0204,
+              1.6426,
+              1.9658,
+              2.2183,
+              1.8604,
+              1.9574,
+              2.2303
+            ],
+            "rank23_energy_mean": 0.2595,
+            "s2_over_s1_mean": 0.4816,
+            "s3_over_s1_mean": 0.3426,
+            "step_angle_deg_mean": 95.165,
+            "consec_abs_sin_mean": 0.5429,
+            "quat_comm_norm_mean": 0.3373,
+            "comm_angle_deg_mean": 40.208,
+            "comm_angle_deg_median": 18.04,
+            "comm_angle_deg_p90": 122.877,
+            "holonomy_div_deg_mean": 123.46
+          }
+        }
+      },
+      "true_geometry_python": {
+        "overall_effective_rank_mean": 1.8642,
+        "per_head": {
+          "slow_qkv_h0": {
+            "effective_rank_mean": 1.9484,
+            "effective_rank_min_block": 1.0356,
+            "effective_rank_max_block": 2.8742,
+            "effective_rank_by_layer": [
+              1.8236,
+              1.9782,
+              1.9133,
+              2.2139,
+              2.1267,
+              2.2193,
+              2.1198,
+              1.384,
+              2.1918,
+              2.0735,
+              1.7694,
+              1.5673
+            ],
+            "rank23_energy_mean": 0.2414,
+            "s2_over_s1_mean": 0.4588,
+            "s3_over_s1_mean": 0.3119,
+            "step_angle_deg_mean": 79.352,
+            "consec_abs_sin_mean": 0.4753,
+            "quat_comm_norm_mean": 0.23745,
+            "comm_angle_deg_mean": 28.194,
+            "comm_angle_deg_median": 5.048,
+            "comm_angle_deg_p90": 96.739,
+            "holonomy_div_deg_mean": 120.541
+          },
+          "fast_qk_h1": {
+            "effective_rank_mean": 1.78,
+            "effective_rank_min_block": 1.1038,
+            "effective_rank_max_block": 2.9687,
+            "effective_rank_by_layer": [
+              1.5779,
+              1.7884,
+              2.0127,
+              1.7968,
+              1.8905,
+              1.5338,
+              1.5605,
+              1.4804,
+              2.1448,
+              1.6732,
+              1.8113,
+              2.0893
+            ],
+            "rank23_energy_mean": 0.195,
+            "s2_over_s1_mean": 0.4114,
+            "s3_over_s1_mean": 0.2503,
+            "step_angle_deg_mean": 117.933,
+            "consec_abs_sin_mean": 0.4658,
+            "quat_comm_norm_mean": 0.28945,
+            "comm_angle_deg_mean": 34.404,
+            "comm_angle_deg_median": 12.788,
+            "comm_angle_deg_p90": 109.881,
+            "holonomy_div_deg_mean": 124.503
+          }
+        }
+      },
+      "head_selective_knockouts": {
+        "baseline": {
+          "fw_5M_nll": 3.5101,
+          "wt103_ppl": 60.706,
+          "lambada_ppl": 180.367,
+          "lambada_acc": 0.1611,
+          "py_all_nll": 1.6301,
+          "py_indent8_nll": 2.7844,
+          "py_indent12_nll": 2.8462,
+          "doc16k_q4_vm_nll": 3.5157
+        },
+        "slow_qkv_only_I2b": {
+          "fw_5M_nll": 3.5119,
+          "wt103_ppl": 60.863,
+          "lambada_ppl": 181.301,
+          "lambada_acc": 0.1584,
+          "py_all_nll": 1.6309,
+          "py_indent8_nll": 2.7851,
+          "py_indent12_nll": 2.8484,
+          "doc16k_q4_vm_nll": 3.5205
+        },
+        "fast_qk_only_I2b": {
+          "fw_5M_nll": 3.5317,
+          "wt103_ppl": 62.968,
+          "lambada_ppl": 184.477,
+          "lambada_acc": 0.1537,
+          "py_all_nll": 1.6458,
+          "py_indent8_nll": 2.8406,
+          "py_indent12_nll": 2.9211,
+          "doc16k_q4_vm_nll": 3.5473
+        },
+        "both_so3_I2b": {
+          "fw_5M_nll": 3.5347,
+          "wt103_ppl": 63.177,
+          "lambada_ppl": 185.435,
+          "lambada_acc": 0.1508,
+          "py_all_nll": 1.647,
+          "py_indent8_nll": 2.8444,
+          "py_indent12_nll": 2.9268,
+          "doc16k_q4_vm_nll": 3.5542
+        },
+        "slow_qkv_only_I2a": {
+          "fw_5M_nll": 3.5118,
+          "wt103_ppl": 60.878,
+          "lambada_ppl": 181.534,
+          "lambada_acc": 0.1595,
+          "py_all_nll": 1.6309,
+          "py_indent8_nll": 2.7854,
+          "py_indent12_nll": 2.8485,
+          "doc16k_q4_vm_nll": 3.5202
+        }
+      },
+      "t64_unconfounded": {
+        "seed": 1,
+        "T": 64,
+        "n_seqs": 256,
+        "n_layers": 12,
+        "fineweb": {
+          "end_to_end": {
+            "ordered": 3.97548,
+            "pairwise_additive": 3.97896,
+            "geope_additive": 3.98283,
+            "delta_pairwise_minus_ordered": 0.00348,
+            "delta_geope_minus_ordered": 0.00735,
+            "delta_geope_minus_pairwise": 0.00387,
+            "within_interval_share": 0.474
+          },
+          "frozen_stream_all_layers": {
+            "ordered": 3.97548,
+            "pairwise_additive": 3.97898,
+            "geope_additive": 3.9828,
+            "delta_pairwise_minus_ordered": 0.0035,
+            "delta_geope_minus_ordered": 0.00732,
+            "delta_geope_minus_pairwise": 0.00382,
+            "within_interval_share": 0.4779
+          },
+          "single_layer_frozen_stream": {
+            "per_layer_delta_pairwise_minus_ordered": [
+              0.0001,
+              1e-05,
+              0.00015,
+              0.00039,
+              0.0023,
+              0.0003,
+              -0.0001,
+              3e-05,
+              2e-05,
+              -4e-05,
+              5e-05,
+              -0.00011
+            ],
+            "per_layer_delta_geope_minus_ordered": [
+              -0.00037,
+              0.00021,
+              0.00035,
+              0.00178,
+              0.00377,
+              0.00044,
+              3e-05,
+              2e-05,
+              0.00027,
+              7e-05,
+              0.00017,
+              -7e-05
+            ],
+            "sum_delta_pairwise_minus_ordered": 0.0031,
+            "sum_delta_geope_minus_ordered": 0.00667,
+            "sum_delta_geope_minus_pairwise": 0.00357,
+            "sum_within_interval_share": 0.4648
+          }
+        },
+        "python": {
+          "end_to_end": {
+            "ordered": 2.32394,
+            "pairwise_additive": 2.33034,
+            "geope_additive": 2.33811,
+            "delta_pairwise_minus_ordered": 0.0064,
+            "delta_geope_minus_ordered": 0.01418,
+            "delta_geope_minus_pairwise": 0.00778,
+            "within_interval_share": 0.4515
+          },
+          "frozen_stream_all_layers": {
+            "ordered": 2.32394,
+            "pairwise_additive": 2.33,
+            "geope_additive": 2.33772,
+            "delta_pairwise_minus_ordered": 0.00606,
+            "delta_geope_minus_ordered": 0.01378,
+            "delta_geope_minus_pairwise": 0.00772,
+            "within_interval_share": 0.4397
+          },
+          "single_layer_frozen_stream": {
+            "per_layer_delta_pairwise_minus_ordered": [
+              0.00065,
+              0.00088,
+              0.00013,
+              0.00022,
+              0.00167,
+              5e-05,
+              0.00101,
+              -3e-05,
+              -1e-05,
+              0.00015,
+              0.00031,
+              0.00057
+            ],
+            "per_layer_delta_geope_minus_ordered": [
+              0.0038,
+              0.00128,
+              0.00028,
+              0.00135,
+              0.00257,
+              0.00019,
+              0.00236,
+              -0.00038,
+              -1e-05,
+              0.00025,
+              0.00035,
+              0.00053
+            ],
+            "sum_delta_pairwise_minus_ordered": 0.0056,
+            "sum_delta_geope_minus_ordered": 0.01257,
+            "sum_delta_geope_minus_pairwise": 0.00697,
+            "sum_within_interval_share": 0.4455
+          }
+        }
+      }
+    },
+    {
+      "seed": 2,
+      "parity": {
+        "wrap_bf16_rel_err": 0.0,
+        "t64_fp32_ord_rel_err": 0.0
+      },
+      "u1_calibration_source": "train_505M.bin tail (32x1024, disjoint from all val/test splits)",
+      "u1_split_cosine": {
+        "fineweb_all": 0.9869,
+        "fineweb_slow_qkv": 0.9874,
+        "fineweb_fast_qk": 0.9864,
+        "python_all": 0.8281
+      },
+      "true_geometry_fineweb": {
+        "overall_effective_rank_mean": 2.0089,
+        "per_head": {
+          "slow_qkv_h0": {
+            "effective_rank_mean": 1.9337,
+            "effective_rank_min_block": 1.0025,
+            "effective_rank_max_block": 2.976,
+            "effective_rank_by_layer": [
+              1.9757,
+              1.7742,
+              1.8991,
+              2.0493,
+              2.046,
+              1.8436,
+              1.994,
+              1.0377,
+              1.8845,
+              2.0985,
+              2.3289,
+              2.2725
+            ],
+            "rank23_energy_mean": 0.2345,
+            "s2_over_s1_mean": 0.4298,
+            "s3_over_s1_mean": 0.3279,
+            "step_angle_deg_mean": 81.847,
+            "consec_abs_sin_mean": 0.5465,
+            "quat_comm_norm_mean": 0.30692,
+            "comm_angle_deg_mean": 36.431,
+            "comm_angle_deg_median": 15.433,
+            "comm_angle_deg_p90": 109.823,
+            "holonomy_div_deg_mean": 115.539
+          },
+          "fast_qk_h1": {
+            "effective_rank_mean": 2.084,
+            "effective_rank_min_block": 1.1117,
+            "effective_rank_max_block": 2.927,
+            "effective_rank_by_layer": [
+              2.08,
+              1.8931,
+              1.98,
+              2.3245,
+              2.3416,
+              1.7625,
+              1.8528,
+              2.1246,
+              2.0483,
+              2.1102,
+              2.0322,
+              2.4588
+            ],
+            "rank23_energy_mean": 0.2751,
+            "s2_over_s1_mean": 0.4952,
+            "s3_over_s1_mean": 0.3719,
+            "step_angle_deg_mean": 127.304,
+            "consec_abs_sin_mean": 0.5555,
+            "quat_comm_norm_mean": 0.52766,
+            "comm_angle_deg_mean": 63.083,
+            "comm_angle_deg_median": 52.817,
+            "comm_angle_deg_p90": 144.266,
+            "holonomy_div_deg_mean": 125.682
+          }
+        }
+      },
+      "true_geometry_python": {
+        "overall_effective_rank_mean": 1.7478,
+        "per_head": {
+          "slow_qkv_h0": {
+            "effective_rank_mean": 1.6869,
+            "effective_rank_min_block": 1.0304,
+            "effective_rank_max_block": 2.887,
+            "effective_rank_by_layer": [
+              1.9794,
+              1.7821,
+              1.7423,
+              1.5911,
+              2.0659,
+              1.7093,
+              1.6226,
+              1.2371,
+              1.2796,
+              2.1119,
+              1.5492,
+              1.5718
+            ],
+            "rank23_energy_mean": 0.1674,
+            "s2_over_s1_mean": 0.3566,
+            "s3_over_s1_mean": 0.2342,
+            "step_angle_deg_mean": 102.228,
+            "consec_abs_sin_mean": 0.4461,
+            "quat_comm_norm_mean": 0.25412,
+            "comm_angle_deg_mean": 30.112,
+            "comm_angle_deg_median": 9.409,
+            "comm_angle_deg_p90": 96.787,
+            "holonomy_div_deg_mean": 115.072
+          },
+          "fast_qk_h1": {
+            "effective_rank_mean": 1.8088,
+            "effective_rank_min_block": 1.1254,
+            "effective_rank_max_block": 2.915,
+            "effective_rank_by_layer": [
+              1.7201,
+              1.8805,
+              1.6824,
+              1.5899,
+              2.3038,
+              1.6937,
+              1.8215,
+              1.4466,
+              2.1632,
+              1.8954,
+              1.7241,
+              1.7841
+            ],
+            "rank23_energy_mean": 0.2035,
+            "s2_over_s1_mean": 0.4182,
+            "s3_over_s1_mean": 0.2677,
+            "step_angle_deg_mean": 138.208,
+            "consec_abs_sin_mean": 0.4715,
+            "quat_comm_norm_mean": 0.42578,
+            "comm_angle_deg_mean": 50.814,
+            "comm_angle_deg_median": 33.619,
+            "comm_angle_deg_p90": 134.654,
+            "holonomy_div_deg_mean": 125.506
+          }
+        }
+      },
+      "head_selective_knockouts": {
+        "baseline": {
+          "fw_5M_nll": 3.5114,
+          "wt103_ppl": 62.696,
+          "lambada_ppl": 178.189,
+          "lambada_acc": 0.1694,
+          "py_all_nll": 1.6384,
+          "py_indent8_nll": 2.7772,
+          "py_indent12_nll": 2.8593,
+          "doc16k_q4_vm_nll": 3.5427
+        },
+        "slow_qkv_only_I2b": {
+          "fw_5M_nll": 3.5134,
+          "wt103_ppl": 62.945,
+          "lambada_ppl": 179.463,
+          "lambada_acc": 0.1692,
+          "py_all_nll": 1.6414,
+          "py_indent8_nll": 2.7849,
+          "py_indent12_nll": 2.868,
+          "doc16k_q4_vm_nll": 3.5425
+        },
+        "fast_qk_only_I2b": {
+          "fw_5M_nll": 3.5319,
+          "wt103_ppl": 65.012,
+          "lambada_ppl": 176.513,
+          "lambada_acc": 0.1669,
+          "py_all_nll": 1.673,
+          "py_indent8_nll": 2.8834,
+          "py_indent12_nll": 2.9993,
+          "doc16k_q4_vm_nll": 3.5845
+        },
+        "both_so3_I2b": {
+          "fw_5M_nll": 3.5345,
+          "wt103_ppl": 65.256,
+          "lambada_ppl": 178.041,
+          "lambada_acc": 0.163,
+          "py_all_nll": 1.6759,
+          "py_indent8_nll": 2.8918,
+          "py_indent12_nll": 3.009,
+          "doc16k_q4_vm_nll": 3.5853
+        },
+        "slow_qkv_only_I2a": {
+          "fw_5M_nll": 3.513,
+          "wt103_ppl": 62.938,
+          "lambada_ppl": 179.994,
+          "lambada_acc": 0.1677,
+          "py_all_nll": 1.6411,
+          "py_indent8_nll": 2.7843,
+          "py_indent12_nll": 2.8679,
+          "doc16k_q4_vm_nll": 3.5416
+        }
+      },
+      "t64_unconfounded": {
+        "seed": 2,
+        "T": 64,
+        "n_seqs": 256,
+        "n_layers": 12,
+        "fineweb": {
+          "end_to_end": {
+            "ordered": 3.97775,
+            "pairwise_additive": 3.98082,
+            "geope_additive": 3.9847,
+            "delta_pairwise_minus_ordered": 0.00307,
+            "delta_geope_minus_ordered": 0.00695,
+            "delta_geope_minus_pairwise": 0.00388,
+            "within_interval_share": 0.4419
+          },
+          "frozen_stream_all_layers": {
+            "ordered": 3.97775,
+            "pairwise_additive": 3.98094,
+            "geope_additive": 3.98463,
+            "delta_pairwise_minus_ordered": 0.00318,
+            "delta_geope_minus_ordered": 0.00687,
+            "delta_geope_minus_pairwise": 0.00369,
+            "within_interval_share": 0.4632
+          },
+          "single_layer_frozen_stream": {
+            "per_layer_delta_pairwise_minus_ordered": [
+              -5e-05,
+              -0.00029,
+              0.00016,
+              -0.00015,
+              0.00099,
+              0.00021,
+              0.00075,
+              9e-05,
+              0.00051,
+              0.00029,
+              -8e-05,
+              0.00012
+            ],
+            "per_layer_delta_geope_minus_ordered": [
+              0.0004,
+              0.00022,
+              0.00056,
+              6e-05,
+              0.00201,
+              0.00043,
+              0.00082,
+              0.0002,
+              0.00069,
+              0.00012,
+              -3e-05,
+              0.0003
+            ],
+            "sum_delta_pairwise_minus_ordered": 0.00255,
+            "sum_delta_geope_minus_ordered": 0.00578,
+            "sum_delta_geope_minus_pairwise": 0.00323,
+            "sum_within_interval_share": 0.4412
+          }
+        },
+        "python": {
+          "end_to_end": {
+            "ordered": 2.3496,
+            "pairwise_additive": 2.35657,
+            "geope_additive": 2.39205,
+            "delta_pairwise_minus_ordered": 0.00697,
+            "delta_geope_minus_ordered": 0.04246,
+            "delta_geope_minus_pairwise": 0.03549,
+            "within_interval_share": 0.1641
+          },
+          "frozen_stream_all_layers": {
+            "ordered": 2.3496,
+            "pairwise_additive": 2.35626,
+            "geope_additive": 2.38997,
+            "delta_pairwise_minus_ordered": 0.00667,
+            "delta_geope_minus_ordered": 0.04038,
+            "delta_geope_minus_pairwise": 0.03371,
+            "within_interval_share": 0.1651
+          },
+          "single_layer_frozen_stream": {
+            "per_layer_delta_pairwise_minus_ordered": [
+              0.00516,
+              -3e-05,
+              0.00027,
+              0.00012,
+              -0.00048,
+              -0.00014,
+              0.00069,
+              0.00075,
+              4e-05,
+              -0.00016,
+              -0.00033,
+              -2e-05
+            ],
+            "per_layer_delta_geope_minus_ordered": [
+              0.03179,
+              0.00076,
+              0.00125,
+              0.00033,
+              -0.00021,
+              -0.00011,
+              0.00042,
+              0.00083,
+              6e-05,
+              -0.0,
+              -0.00018,
+              1e-05
+            ],
+            "sum_delta_pairwise_minus_ordered": 0.00587,
+            "sum_delta_geope_minus_ordered": 0.03495,
+            "sum_delta_geope_minus_pairwise": 0.02908,
+            "sum_within_interval_share": 0.168
+          }
+        }
+      }
+    }
+  ],
+  "qk_only_per_seed": [
+    {
+      "seed": 0,
+      "true_geometry_fineweb": {
+        "overall_effective_rank_mean": 1.9599,
+        "per_head": {
+          "slow_qkv_h0": {
+            "effective_rank_mean": 1.8638,
+            "effective_rank_min_block": 1.0421,
+            "effective_rank_max_block": 2.9462,
+            "effective_rank_by_layer": [
+              1.862,
+              2.0549,
+              1.9015,
+              1.8633,
+              1.9749,
+              1.9029,
+              1.273,
+              1.8398,
+              1.8845,
+              2.0333,
+              2.0985,
+              1.6764
+            ],
+            "rank23_energy_mean": 0.2214,
+            "s2_over_s1_mean": 0.4373,
+            "s3_over_s1_mean": 0.2755,
+            "step_angle_deg_mean": 59.94,
+            "consec_abs_sin_mean": 0.4898,
+            "quat_comm_norm_mean": 0.19102,
+            "comm_angle_deg_mean": 22.768,
+            "comm_angle_deg_median": 0.468,
+            "comm_angle_deg_p90": 89.195,
+            "holonomy_div_deg_mean": 105.047
+          },
+          "fast_qk_h1": {
+            "effective_rank_mean": 2.0561,
+            "effective_rank_min_block": 1.0946,
+            "effective_rank_max_block": 2.9369,
+            "effective_rank_by_layer": [
+              2.2072,
+              1.8953,
+              2.0777,
+              2.127,
+              2.0576,
+              2.1671,
+              1.9257,
+              2.0066,
+              1.9909,
+              2.0008,
+              2.035,
+              2.1819
+            ],
+            "rank23_energy_mean": 0.2666,
+            "s2_over_s1_mean": 0.4844,
+            "s3_over_s1_mean": 0.3568,
+            "step_angle_deg_mean": 119.543,
+            "consec_abs_sin_mean": 0.5355,
+            "quat_comm_norm_mean": 0.47756,
+            "comm_angle_deg_mean": 57.046,
+            "comm_angle_deg_median": 42.351,
+            "comm_angle_deg_p90": 140.459,
+            "holonomy_div_deg_mean": 125.566
+          }
+        }
+      },
+      "true_geometry_python": {
+        "overall_effective_rank_mean": 1.7838,
+        "per_head": {
+          "slow_qkv_h0": {
+            "effective_rank_mean": 1.7144,
+            "effective_rank_min_block": 1.0126,
+            "effective_rank_max_block": 2.9418,
+            "effective_rank_by_layer": [
+              2.0138,
+              1.9891,
+              1.628,
+              1.6822,
+              1.7442,
+              1.8929,
+              1.0998,
+              1.5178,
+              1.6938,
+              1.7252,
+              1.7997,
+              1.7863
+            ],
+            "rank23_energy_mean": 0.1767,
+            "s2_over_s1_mean": 0.3747,
+            "s3_over_s1_mean": 0.2289,
+            "step_angle_deg_mean": 59.295,
+            "consec_abs_sin_mean": 0.4109,
+            "quat_comm_norm_mean": 0.15467,
+            "comm_angle_deg_mean": 18.396,
+            "comm_angle_deg_median": 0.144,
+            "comm_angle_deg_p90": 71.261,
+            "holonomy_div_deg_mean": 102.681
+          },
+          "fast_qk_h1": {
+            "effective_rank_mean": 1.8531,
+            "effective_rank_min_block": 1.083,
+            "effective_rank_max_block": 2.9302,
+            "effective_rank_by_layer": [
+              1.9383,
+              1.9153,
+              1.566,
+              2.0773,
+              1.6936,
+              1.7497,
+              1.8352,
+              1.8534,
+              1.7878,
+              1.9329,
+              2.026,
+              1.8617
+            ],
+            "rank23_energy_mean": 0.2136,
+            "s2_over_s1_mean": 0.4301,
+            "s3_over_s1_mean": 0.278,
+            "step_angle_deg_mean": 124.038,
+            "consec_abs_sin_mean": 0.4379,
+            "quat_comm_norm_mean": 0.36192,
+            "comm_angle_deg_mean": 43.18,
+            "comm_angle_deg_median": 20.752,
+            "comm_angle_deg_p90": 128.286,
+            "holonomy_div_deg_mean": 125.419
+          }
+        }
+      },
+      "t64_unconfounded": {
+        "seed": 0,
+        "T": 64,
+        "n_seqs": 256,
+        "n_layers": 12,
+        "fineweb": {
+          "end_to_end": {
+            "ordered": 3.97644,
+            "pairwise_additive": 3.98263,
+            "geope_additive": 3.9872,
+            "delta_pairwise_minus_ordered": 0.00619,
+            "delta_geope_minus_ordered": 0.01076,
+            "delta_geope_minus_pairwise": 0.00457,
+            "within_interval_share": 0.5752
+          },
+          "frozen_stream_all_layers": {
+            "ordered": 3.97644,
+            "pairwise_additive": 3.98258,
+            "geope_additive": 3.98678,
+            "delta_pairwise_minus_ordered": 0.00614,
+            "delta_geope_minus_ordered": 0.01034,
+            "delta_geope_minus_pairwise": 0.0042,
+            "within_interval_share": 0.5938
+          },
+          "single_layer_frozen_stream": {
+            "per_layer_delta_pairwise_minus_ordered": [
+              0.00029,
+              -3e-05,
+              0.001,
+              0.0013,
+              2e-05,
+              0.00019,
+              0.00065,
+              0.00072,
+              0.00031,
+              1e-05,
+              0.00113,
+              -8e-05
+            ],
+            "per_layer_delta_geope_minus_ordered": [
+              0.00077,
+              0.00021,
+              0.00185,
+              0.00299,
+              -7e-05,
+              0.00016,
+              0.00093,
+              0.00093,
+              0.00069,
+              -2e-05,
+              0.00119,
+              -0.0001
+            ],
+            "sum_delta_pairwise_minus_ordered": 0.00551,
+            "sum_delta_geope_minus_ordered": 0.00953,
+            "sum_delta_geope_minus_pairwise": 0.00402,
+            "sum_within_interval_share": 0.5782
+          }
+        },
+        "python": {
+          "end_to_end": {
+            "ordered": 2.33134,
+            "pairwise_additive": 2.34023,
+            "geope_additive": 2.34852,
+            "delta_pairwise_minus_ordered": 0.00889,
+            "delta_geope_minus_ordered": 0.01717,
+            "delta_geope_minus_pairwise": 0.00828,
+            "within_interval_share": 0.5177
+          },
+          "frozen_stream_all_layers": {
+            "ordered": 2.33134,
+            "pairwise_additive": 2.33913,
+            "geope_additive": 2.3463,
+            "delta_pairwise_minus_ordered": 0.00778,
+            "delta_geope_minus_ordered": 0.01496,
+            "delta_geope_minus_pairwise": 0.00718,
+            "within_interval_share": 0.5203
+          },
+          "single_layer_frozen_stream": {
+            "per_layer_delta_pairwise_minus_ordered": [
+              -4e-05,
+              0.00011,
+              0.00602,
+              -3e-05,
+              0.00021,
+              0.0001,
+              0.00083,
+              9e-05,
+              -0.0002,
+              0.00039,
+              -0.00014,
+              -5e-05
+            ],
+            "per_layer_delta_geope_minus_ordered": [
+              0.0004,
+              0.00034,
+              0.01134,
+              0.00015,
+              5e-05,
+              0.00012,
+              0.00135,
+              8e-05,
+              -4e-05,
+              0.00062,
+              -0.00018,
+              -8e-05
+            ],
+            "sum_delta_pairwise_minus_ordered": 0.00729,
+            "sum_delta_geope_minus_ordered": 0.01415,
+            "sum_delta_geope_minus_pairwise": 0.00686,
+            "sum_within_interval_share": 0.5152
+          }
+        }
+      }
+    },
+    {
+      "seed": 1,
+      "true_geometry_fineweb": {
+        "overall_effective_rank_mean": 1.8777,
+        "per_head": {
+          "slow_qkv_h0": {
+            "effective_rank_mean": 1.7825,
+            "effective_rank_min_block": 1.0256,
+            "effective_rank_max_block": 2.8894,
+            "effective_rank_by_layer": [
+              1.8132,
+              1.7831,
+              1.6102,
+              1.9536,
+              1.982,
+              1.8975,
+              2.0503,
+              1.8655,
+              1.982,
+              1.8959,
+              1.4235,
+              1.1332
+            ],
+            "rank23_energy_mean": 0.1956,
+            "s2_over_s1_mean": 0.3929,
+            "s3_over_s1_mean": 0.2621,
+            "step_angle_deg_mean": 71.05,
+            "consec_abs_sin_mean": 0.4797,
+            "quat_comm_norm_mean": 0.24307,
+            "comm_angle_deg_mean": 28.926,
+            "comm_angle_deg_median": 3.93,
+            "comm_angle_deg_p90": 101.811,
+            "holonomy_div_deg_mean": 107.739
+          },
+          "fast_qk_h1": {
+            "effective_rank_mean": 1.973,
+            "effective_rank_min_block": 1.0415,
+            "effective_rank_max_block": 2.9395,
+            "effective_rank_by_layer": [
+              1.9591,
+              1.6897,
+              2.1492,
+              2.0579,
+              1.8813,
+              2.0754,
+              1.9376,
+              1.9675,
+              1.7138,
+              1.8975,
+              2.116,
+              2.2304
+            ],
+            "rank23_energy_mean": 0.239,
+            "s2_over_s1_mean": 0.4465,
+            "s3_over_s1_mean": 0.3339,
+            "step_angle_deg_mean": 122.809,
+            "consec_abs_sin_mean": 0.5424,
+            "quat_comm_norm_mean": 0.46552,
+            "comm_angle_deg_mean": 55.578,
+            "comm_angle_deg_median": 39.991,
+            "comm_angle_deg_p90": 138.814,
+            "holonomy_div_deg_mean": 125.956
+          }
+        }
+      },
+      "true_geometry_python": {
+        "overall_effective_rank_mean": 1.7822,
+        "per_head": {
+          "slow_qkv_h0": {
+            "effective_rank_mean": 1.6933,
+            "effective_rank_min_block": 1.0164,
+            "effective_rank_max_block": 2.7982,
+            "effective_rank_by_layer": [
+              1.8791,
+              1.6831,
+              1.5165,
+              1.7386,
+              1.7007,
+              1.6825,
+              1.8614,
+              1.6181,
+              2.0073,
+              1.8657,
+              1.5187,
+              1.2477
+            ],
+            "rank23_energy_mean": 0.1739,
+            "s2_over_s1_mean": 0.3751,
+            "s3_over_s1_mean": 0.219,
+            "step_angle_deg_mean": 81.597,
+            "consec_abs_sin_mean": 0.4202,
+            "quat_comm_norm_mean": 0.21793,
+            "comm_angle_deg_mean": 25.891,
+            "comm_angle_deg_median": 1.698,
+            "comm_angle_deg_p90": 92.856,
+            "holonomy_div_deg_mean": 107.543
+          },
+          "fast_qk_h1": {
+            "effective_rank_mean": 1.8711,
+            "effective_rank_min_block": 1.055,
+            "effective_rank_max_block": 2.9342,
+            "effective_rank_by_layer": [
+              1.7482,
+              1.6149,
+              2.0766,
+              2.0714,
+              1.8067,
+              2.0755,
+              1.6124,
+              1.9977,
+              1.732,
+              1.9875,
+              1.889,
+              1.8413
+            ],
+            "rank23_energy_mean": 0.2157,
+            "s2_over_s1_mean": 0.4298,
+            "s3_over_s1_mean": 0.2888,
+            "step_angle_deg_mean": 121.153,
+            "consec_abs_sin_mean": 0.4636,
+            "quat_comm_norm_mean": 0.34468,
+            "comm_angle_deg_mean": 41.137,
+            "comm_angle_deg_median": 17.307,
+            "comm_angle_deg_p90": 126.198,
+            "holonomy_div_deg_mean": 125.623
+          }
+        }
+      },
+      "t64_unconfounded": {
+        "seed": 1,
+        "T": 64,
+        "n_seqs": 256,
+        "n_layers": 12,
+        "fineweb": {
+          "end_to_end": {
+            "ordered": 3.96964,
+            "pairwise_additive": 3.97615,
+            "geope_additive": 3.97879,
+            "delta_pairwise_minus_ordered": 0.00652,
+            "delta_geope_minus_ordered": 0.00915,
+            "delta_geope_minus_pairwise": 0.00264,
+            "within_interval_share": 0.7119
+          },
+          "frozen_stream_all_layers": {
+            "ordered": 3.96964,
+            "pairwise_additive": 3.97602,
+            "geope_additive": 3.97867,
+            "delta_pairwise_minus_ordered": 0.00638,
+            "delta_geope_minus_ordered": 0.00903,
+            "delta_geope_minus_pairwise": 0.00265,
+            "within_interval_share": 0.707
+          },
+          "single_layer_frozen_stream": {
+            "per_layer_delta_pairwise_minus_ordered": [
+              0.00051,
+              0.00062,
+              -0.00012,
+              0.0,
+              0.00377,
+              -8e-05,
+              -7e-05,
+              0.00021,
+              0.00015,
+              0.00061,
+              2e-05,
+              -1e-05
+            ],
+            "per_layer_delta_geope_minus_ordered": [
+              0.00087,
+              0.00089,
+              -1e-05,
+              0.00014,
+              0.00458,
+              -0.0001,
+              -2e-05,
+              8e-05,
+              0.00018,
+              0.00116,
+              -5e-05,
+              -6e-05
+            ],
+            "sum_delta_pairwise_minus_ordered": 0.00561,
+            "sum_delta_geope_minus_ordered": 0.00766,
+            "sum_delta_geope_minus_pairwise": 0.00205,
+            "sum_within_interval_share": 0.7324
+          }
+        },
+        "python": {
+          "end_to_end": {
+            "ordered": 2.32898,
+            "pairwise_additive": 2.34366,
+            "geope_additive": 2.39843,
+            "delta_pairwise_minus_ordered": 0.01469,
+            "delta_geope_minus_ordered": 0.06945,
+            "delta_geope_minus_pairwise": 0.05476,
+            "within_interval_share": 0.2115
+          },
+          "frozen_stream_all_layers": {
+            "ordered": 2.32898,
+            "pairwise_additive": 2.34332,
+            "geope_additive": 2.39641,
+            "delta_pairwise_minus_ordered": 0.01435,
+            "delta_geope_minus_ordered": 0.06743,
+            "delta_geope_minus_pairwise": 0.05308,
+            "within_interval_share": 0.2128
+          },
+          "single_layer_frozen_stream": {
+            "per_layer_delta_pairwise_minus_ordered": [
+              0.00867,
+              0.00072,
+              7e-05,
+              -0.00013,
+              0.00093,
+              2e-05,
+              0.00057,
+              0.00025,
+              -0.00036,
+              0.0006,
+              0.00018,
+              -0.00015
+            ],
+            "per_layer_delta_geope_minus_ordered": [
+              0.0511,
+              0.00166,
+              0.00014,
+              0.00052,
+              0.00161,
+              1e-05,
+              0.00185,
+              0.00028,
+              -0.00041,
+              0.00111,
+              0.00014,
+              -0.00026
+            ],
+            "sum_delta_pairwise_minus_ordered": 0.01137,
+            "sum_delta_geope_minus_ordered": 0.05775,
+            "sum_delta_geope_minus_pairwise": 0.04638,
+            "sum_within_interval_share": 0.1969
+          }
+        }
+      }
+    },
+    {
+      "seed": 2,
+      "true_geometry_fineweb": {
+        "overall_effective_rank_mean": 1.8986,
+        "per_head": {
+          "slow_qkv_h0": {
+            "effective_rank_mean": 1.7975,
+            "effective_rank_min_block": 1.0324,
+            "effective_rank_max_block": 2.9156,
+            "effective_rank_by_layer": [
+              1.8775,
+              1.879,
+              1.6961,
+              1.9684,
+              1.7917,
+              1.8286,
+              2.0095,
+              1.7706,
+              1.6595,
+              1.4553,
+              1.5385,
+              2.0951
+            ],
+            "rank23_energy_mean": 0.1967,
+            "s2_over_s1_mean": 0.3891,
+            "s3_over_s1_mean": 0.2769,
+            "step_angle_deg_mean": 70.922,
+            "consec_abs_sin_mean": 0.479,
+            "quat_comm_norm_mean": 0.23522,
+            "comm_angle_deg_mean": 27.819,
+            "comm_angle_deg_median": 7.176,
+            "comm_angle_deg_p90": 89.669,
+            "holonomy_div_deg_mean": 112.396
+          },
+          "fast_qk_h1": {
+            "effective_rank_mean": 1.9998,
+            "effective_rank_min_block": 1.1393,
+            "effective_rank_max_block": 2.9718,
+            "effective_rank_by_layer": [
+              1.7628,
+              1.7562,
+              1.8837,
+              2.1541,
+              2.2378,
+              1.9493,
+              1.6717,
+              2.1725,
+              2.2548,
+              1.8701,
+              2.1884,
+              2.0964
+            ],
+            "rank23_energy_mean": 0.2493,
+            "s2_over_s1_mean": 0.46,
+            "s3_over_s1_mean": 0.3463,
+            "step_angle_deg_mean": 125.105,
+            "consec_abs_sin_mean": 0.5423,
+            "quat_comm_norm_mean": 0.46437,
+            "comm_angle_deg_mean": 55.382,
+            "comm_angle_deg_median": 41.423,
+            "comm_angle_deg_p90": 136.728,
+            "holonomy_div_deg_mean": 125.582
+          }
+        }
+      },
+      "true_geometry_python": {
+        "overall_effective_rank_mean": 1.8142,
+        "per_head": {
+          "slow_qkv_h0": {
+            "effective_rank_mean": 1.7544,
+            "effective_rank_min_block": 1.0218,
+            "effective_rank_max_block": 2.9129,
+            "effective_rank_by_layer": [
+              1.8889,
+              1.8993,
+              1.6547,
+              1.8418,
+              1.6712,
+              1.641,
+              1.6209,
+              1.911,
+              1.6402,
+              1.6308,
+              1.6796,
+              1.9739
+            ],
+            "rank23_energy_mean": 0.1865,
+            "s2_over_s1_mean": 0.3896,
+            "s3_over_s1_mean": 0.2473,
+            "step_angle_deg_mean": 76.203,
+            "consec_abs_sin_mean": 0.4218,
+            "quat_comm_norm_mean": 0.19878,
+            "comm_angle_deg_mean": 23.48,
+            "comm_angle_deg_median": 3.881,
+            "comm_angle_deg_p90": 78.551,
+            "holonomy_div_deg_mean": 111.394
+          },
+          "fast_qk_h1": {
+            "effective_rank_mean": 1.8739,
+            "effective_rank_min_block": 1.0731,
+            "effective_rank_max_block": 2.9166,
+            "effective_rank_by_layer": [
+              1.7402,
+              1.7623,
+              1.6575,
+              1.8081,
+              2.2296,
+              1.7352,
+              1.8486,
+              2.0662,
+              2.138,
+              1.86,
+              1.5945,
+              2.0469
+            ],
+            "rank23_energy_mean": 0.2187,
+            "s2_over_s1_mean": 0.4364,
+            "s3_over_s1_mean": 0.2846,
+            "step_angle_deg_mean": 138.322,
+            "consec_abs_sin_mean": 0.4669,
+            "quat_comm_norm_mean": 0.40298,
+            "comm_angle_deg_mean": 48.021,
+            "comm_angle_deg_median": 29.951,
+            "comm_angle_deg_p90": 129.89,
+            "holonomy_div_deg_mean": 125.321
+          }
+        }
+      },
+      "t64_unconfounded": {
+        "seed": 2,
+        "T": 64,
+        "n_seqs": 256,
+        "n_layers": 12,
+        "fineweb": {
+          "end_to_end": {
+            "ordered": 3.97667,
+            "pairwise_additive": 3.979,
+            "geope_additive": 3.98247,
+            "delta_pairwise_minus_ordered": 0.00233,
+            "delta_geope_minus_ordered": 0.0058,
+            "delta_geope_minus_pairwise": 0.00347,
+            "within_interval_share": 0.4021
+          },
+          "frozen_stream_all_layers": {
+            "ordered": 3.97667,
+            "pairwise_additive": 3.9788,
+            "geope_additive": 3.98208,
+            "delta_pairwise_minus_ordered": 0.00213,
+            "delta_geope_minus_ordered": 0.00541,
+            "delta_geope_minus_pairwise": 0.00328,
+            "within_interval_share": 0.394
+          },
+          "single_layer_frozen_stream": {
+            "per_layer_delta_pairwise_minus_ordered": [
+              -0.00026,
+              0.00024,
+              0.00079,
+              0.00025,
+              0.00042,
+              -9e-05,
+              0.00035,
+              7e-05,
+              0.00014,
+              -1e-05,
+              0.00019,
+              -0.00013
+            ],
+            "per_layer_delta_geope_minus_ordered": [
+              3e-05,
+              0.00099,
+              0.00156,
+              0.00029,
+              0.00123,
+              -5e-05,
+              0.00048,
+              0.0004,
+              0.0001,
+              0.0001,
+              1e-05,
+              -0.00022
+            ],
+            "sum_delta_pairwise_minus_ordered": 0.00196,
+            "sum_delta_geope_minus_ordered": 0.00492,
+            "sum_delta_geope_minus_pairwise": 0.00296,
+            "sum_within_interval_share": 0.3984
+          }
+        },
+        "python": {
+          "end_to_end": {
+            "ordered": 2.33931,
+            "pairwise_additive": 2.36732,
+            "geope_additive": 2.40789,
+            "delta_pairwise_minus_ordered": 0.02801,
+            "delta_geope_minus_ordered": 0.06858,
+            "delta_geope_minus_pairwise": 0.04057,
+            "within_interval_share": 0.4084
+          },
+          "frozen_stream_all_layers": {
+            "ordered": 2.33931,
+            "pairwise_additive": 2.36668,
+            "geope_additive": 2.40488,
+            "delta_pairwise_minus_ordered": 0.02736,
+            "delta_geope_minus_ordered": 0.06557,
+            "delta_geope_minus_pairwise": 0.0382,
+            "within_interval_share": 0.4173
+          },
+          "single_layer_frozen_stream": {
+            "per_layer_delta_pairwise_minus_ordered": [
+              0.02392,
+              0.00039,
+              2e-05,
+              3e-05,
+              0.00022,
+              0.00016,
+              -6e-05,
+              0.00067,
+              -7e-05,
+              1e-05,
+              -0.00048,
+              3e-05
+            ],
+            "per_layer_delta_geope_minus_ordered": [
+              0.06189,
+              0.00061,
+              0.00011,
+              6e-05,
+              0.00055,
+              0.00047,
+              -0.00032,
+              0.00081,
+              3e-05,
+              0.00019,
+              -0.00039,
+              0.0
+            ],
+            "sum_delta_pairwise_minus_ordered": 0.02484,
+            "sum_delta_geope_minus_ordered": 0.06401,
+            "sum_delta_geope_minus_pairwise": 0.03917,
+            "sum_within_interval_share": 0.3881
+          }
+        }
+      }
+    }
+  ]
+}
