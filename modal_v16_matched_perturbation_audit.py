@@ -23,10 +23,10 @@ Implements TWO exact, zero-noise, non-commuting controls matched to `I2b` (`rank
 
 Usage:
   # 1. Local CPU self-test (verifies all exact mathematical invariants + parity):
-  PYTHONPATH=. /Users/peterwei/wokshop/state-gated-rope/.venv/bin/python modal_v16_matched_perturbation_audit.py --local-self-test
+  PYTHONPATH=. python modal_v16_matched_perturbation_audit.py --local-self-test
 
   # 2. Run on Modal H100 (~4-6 min, ~$0.40):
-  /Users/peterwei/wokshop/state-gated-rope/.venv/bin/modal run modal_v16_matched_perturbation_audit.py
+  modal run modal_v16_matched_perturbation_audit.py
 """
 
 from __future__ import annotations

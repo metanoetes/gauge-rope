@@ -18,7 +18,7 @@ Implements every pre-registered experiment in Section 1 of `PREREG_V16_ANCHOR_AN
         at `L=4,080–4,096` (`random` 768 + `repeat_order3` 540 + `repeat_order5` 360 + `alt_inverse_g4g5` 180 = `1,848` words total!).
 
 Usage:
-  PYTHONPATH=. /Users/peterwei/wokshop/state-gated-rope/.venv/bin/python analyze_v16_autonomous_anchor.py --seeds 0,1,2
+  PYTHONPATH=. python analyze_v16_autonomous_anchor.py --seeds 0,1,2
 """
 
 from __future__ import annotations

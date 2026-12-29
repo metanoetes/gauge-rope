@@ -17,11 +17,10 @@ Implements:
 
 Usage:
   # 1. Mandatory local CPU unit tests:
-  /Users/peterwei/wokshop/state-gated-rope/.venv/bin/python modal_autopsy_124m.py --local-self-test
+  python modal_autopsy_124m.py --local-self-test
 
   # 2. Run full H100 autopsy (~3-5 min, ~$0.25-$0.35):
-  MODAL_CONFIG_PATH=/Users/peterwei/wokshop/state-gated-rope/.modal.toml \\
-    /Users/peterwei/wokshop/state-gated-rope/.venv/bin/modal run modal_autopsy_124m.py
+  modal run modal_autopsy_124m.py
 """
 
 from __future__ import annotations

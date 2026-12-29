@@ -16,10 +16,10 @@ Directly closes Section 6 & Cell 14 of the v1.4 independent research review:
 
 Usage:
   # 1. Local CPU self-test (verifies reviewer's 1D counterexample, head-selective mask, & exact parity):
-  PYTHONPATH=. /Users/peterwei/wokshop/state-gated-rope/.venv/bin/python modal_v15_hybrid_geometry_audit.py --local-self-test
+  PYTHONPATH=. python modal_v15_hybrid_geometry_audit.py --local-self-test
 
   # 2. Run on Modal H100 (~2-4 min, <$0.40):
-  /Users/peterwei/wokshop/state-gated-rope/.venv/bin/modal run modal_v15_hybrid_geometry_audit.py
+  modal run modal_v15_hybrid_geometry_audit.py
 """
 
 from __future__ import annotations

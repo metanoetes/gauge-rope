@@ -14,7 +14,7 @@
 | Gate | Pre-Registered Criterion | Verdict | Observed 3-Seed Outcome |
 | :--- | :--- | :---: | :--- |
 | **`V15-0`** | Fix `>98%` dilution wording, exact cross-swap donor blocks, `repeat_order3` `L=192` coexistence, `jk/i` counterexample disclosure + break-even, and add `GaugeAttention` (`2506.07405`) & `Cosets` (`2609.29951`) | **COMPLETE** | All 5 items verified & incorporated (`c=147.93`, `0.831 pp` max err; `s0/s1/s2` slopes `0.508/0.498/0.500`; exact `196/540` coexistence; break-even `<23.4%`/`<55.0%`; `+1.36%` WT RoPE FW PPL) |
-| **`V15-M1a`** | Exact logit-shift `START` restoration rescues `L=4,096` by `>= +40 pp` (`>=90%` w/ exact gen) while non-`START` control stays `<10%`; `L=16` suppression to `b=0.036` collapses to `<30%` | **PASS (3/3)** | `L=4,096` (`768` words): `live` `9.25%` → **`live + START(both) = 99.48%`** (`+90.23 pp`, `694` rescued / `1` broken, margin `-4.63 -> +8.11`), `exact + START = 100.00%`, non-`START` control **`1.04%`**; `L=16` `b=0.036` collapses `100.0%` → **`7.6%`** (`1,419/1,536` broken) |
+| **`V15-M1a`** | Exact logit-shift `START` restoration rescues `L=4,096` by `>= +40 pp` (`>=90%` w/ exact gen) while non-`START` control stays `<10%`; `L=16` `both_so3_final_t` suppression to `b=0.036` collapses to `<30%` | **PASS (3/3)** | `L=4,096` (`768` words): `live` `9.24%` (`71/768`) → **`live + START(both) = 99.48%`** (`764/768`, `+90.23 pp` exact, `694` rescued / `1` broken, margin `-4.63 -> +8.11`), `exact + START = 100.00%`, non-`START` control **`1.04%`**; `L=16` `both_so3_final_t` `b=0.036` collapses `100.0%` → **`7.6%`** (`1,419/1,536` broken; `selected_head_final_t` `15.8%`) |
 | **`V15-M1b`** | Same-network Value-only ablation inside trained `Gauge-RoPE` (exact Layer-0 $\alpha_{t,s}$ bitwise frozen) collapses `L=16..192` to `<10%` | **PASS (3/3)** | Disabling `V` transport collapses `L=16/48/96/192` to **`1.4% / 2.5% / 1.4% / 2.5%`** (exact `1/60` chance, $\alpha_{t,0}$ bitwise unchanged); symmetric control disabling `Q/K` rotation stays **`100.0% / 100.0% / 100.0% / 99.8%`**! |
 | **`V15-M2a`** | Full constant-generator repeat coverage at `L=2,040, 4,080` (`180` ord-3 / `120` ord-5 per seed) + exact `L=192` paired coexistence count | **COMPLETE** | Full `540` ord-3 (`3` moves) & `360` ord-5 (`2` moves) at `L=2,040` and `L=4,080`; exact `repeat_order3` `L=192` `probe_right_and_clf_wrong = 196 / 540` (sharpening `>= 185/540`) |
 | **`V15-M2b`** | Zero-training `L=16`-prototype periodic geodesic snap (`K=32`) + `START` restoration rescues `repeat_order3` (`L=4,080`) & `random` (`L=4,096`) from `<6%` to `>=85%` (`3/3`) | **PASS (3/3)** | **`1,846 / 1,848` (`99.89%`) across ALL 4 suites at `L=4,080–4,096`** (`170.7×` max train moves / `256×` `L=16` calibration length, zero exact generators applied in snapping, zero OOD data!): `random` `100.00%` (`768/768`), `repeat_order3` `99.81%` (`539/540`), `repeat_order5` `99.72%` (`359/360`), `alt_inverse` `100.00%` (`180/180`)! |
@@ -34,7 +34,7 @@ All interventions apply the exact logit shift $\Delta z = \operatorname{logit}(b
 | **`L = 512`** ($1{,}536$) | `82.68%` | `84.05%` | `99.15%` | **`100.00%`** | `100.00%` | `1.95%` | `100.00%` | **`100.00%`** | `266 / 0`, `+6.52` (`+3.47 -> +9.99`) |
 | **`L = 1,024`** ($768$) | `46.88%` | `47.66%` | `97.27%` | **`100.00%`** | `100.00%` | `2.08%` | `100.00%` | **`100.00%`** | `408 / 0`, `+9.98` (`-0.36 -> +9.61`) |
 | **`L = 2,048`** ($768$) | `20.70%` | `22.26%` | `95.18%` | **`100.00%`** | `100.00%` | `1.95%` | `100.00%` | **`100.00%`** | `609 / 0`, `+12.21` (`-3.17 -> +9.04`) |
-| **`L = 4,096`** ($768$) | `9.25%` | `9.64%` | `88.67%` | **`99.48%`** | `99.61%` | `1.04%` | `100.00%` | **`100.00%`** | **`694 / 1`, `+12.74` (`-4.63 -> +8.11`)** |
+| **`L = 4,096`** ($768$) | `9.24%` | `9.64%` | `88.67%` | **`99.48%`** | `99.61%` | `1.04%` | `100.00%` | **`100.00%`** | **`694 / 1`, `+12.74` (`-4.63 -> +8.11`)** |
 
 *Analytical 1-parameter dilution law (`v14` live `START` mass, $c = 16 \cdot 0.9024 / (1 - 0.9024) = 147.9344$):* $\alpha_{\mathrm{START}}(L) = c / (c + L)$ predicts all seven unseen lengths `L = 48..4,096` with **maximum absolute error `0.831 pp`** (`75.57%` vs `75.50%`, `61.32%` vs `60.65%`, `44.35%` vs `43.52%`, `23.22%` vs `22.42%`, `13.36%` vs `12.62%`, `6.68%` vs `6.74%`, `3.63%` vs `3.49%`). Per-seed log-log random-word angular drift exponents: `0.5085`, `0.4981`, `0.4996` (theoretical diffusive `0.500`).
 
@@ -48,7 +48,7 @@ Suppressing `START` mass at `L = 16` (`live = 100.00%`, zero drift) to the obser
 | **`b = 0.230`** (`L = 512` obs `23.2%`) | `92.6%` / `95.1%` | `+4.71` | `96.0%` | `95.2%` | `82.68%` (`+3.47`) |
 | **`b = 0.130`** (`L = 1,024` obs `13.4%`) | `56.6%` / `66.1%` | `+0.27` | `61.7%` | `65.0%` | `46.88%` (`-0.36`) |
 | **`b = 0.067`** (`L = 2,048` obs `6.7%`) | `17.6%` / `25.7%` | `-3.38` | `19.2%` | `19.7%` | `20.70%` (`-3.17`) |
-| **`b = 0.036`** (`L = 4,096` obs `3.6%`) | **`7.6%`** / `15.8%` (`1,419` broken) | `-4.80` | `6.5%` | `6.3%` | `9.25%` (`-4.63`) |
+| **`b = 0.036`** (`L = 4,096` obs `3.6%`) | **`7.6%`** / `15.8%` (`1,419` broken) | `-4.80` | `6.5%` | `6.3%` | `9.24%` (`-4.63`) |
 
 ---
 

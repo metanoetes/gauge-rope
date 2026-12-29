@@ -11,8 +11,7 @@ Experiment V11-3 across all 3 saved Stage-2 `split_pure_so3_dekker_60_4` checkpo
   - Exact paired bootstrap 95% CIs (`B = 2,000`) on `4,882` FW 5M chunks and `64` 16k single docs.
 
 Usage:
-  MODAL_CONFIG_PATH=/Users/peterwei/wokshop/state-gated-rope/.modal.toml \
-    /Users/peterwei/wokshop/state-gated-rope/.venv/bin/modal run modal_v11_recovery.py --seeds 0,1,2
+  modal run modal_v11_recovery.py --seeds 0,1,2
 """
 
 from __future__ import annotations

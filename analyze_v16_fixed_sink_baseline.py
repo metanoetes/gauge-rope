@@ -19,7 +19,7 @@ and identical random/structured evaluation batches as `results/v16_stage1_autono
      `graded_so2_so3_cay2_stab` baseline models.
 
 Usage:
-  PYTHONPATH=. /Users/peterwei/wokshop/state-gated-rope/.venv/bin/python analyze_v16_fixed_sink_baseline.py --seeds 0,1,2
+  PYTHONPATH=. python analyze_v16_fixed_sink_baseline.py --seeds 0,1,2
 """
 
 from __future__ import annotations

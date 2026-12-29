@@ -13,8 +13,7 @@ Verifies on 1x NVIDIA H100 (80GB HBM3, ~$0.30-$0.50):
    plus secondary `16:8` (`H_kv=8`, 2-timescale `SO(3)`) diagnostic row.
 
 Usage:
-  MODAL_CONFIG_PATH=/Users/peterwei/wokshop/state-gated-rope/.modal.toml \\
-    /Users/peterwei/wokshop/state-gated-rope/.venv/bin/modal run modal_stage4_gqa_1p25b.py
+  modal run modal_stage4_gqa_1p25b.py
 """
 
 from __future__ import annotations
